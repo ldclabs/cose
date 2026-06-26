@@ -130,6 +130,9 @@ func keyToPublic(pk key.Key) (*goecdsa.PublicKey, error) {
 		}
 		copy(compressed[1:], x)
 		ix, iy = elliptic.UnmarshalCompressed(curve, compressed)
+		if ix == nil || iy == nil {
+			return nil, fmt.Errorf("cose/key/ecdsa: KeyToPublic: invalid compressed public key")
+		}
 	}
 
 	if !curve.IsOnCurve(ix, iy) {
@@ -163,7 +166,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/ecdsa: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationSign, iana.KeyOperationVerify:
 				// continue
@@ -222,7 +229,10 @@ func CheckKey(k key.Key) error {
 		}
 	}
 
-	ops := k.Ops()
+	ops, err := k.OpsChecked()
+	if err != nil {
+		return fmt.Errorf(`cose/key/ecdsa: CheckKey: invalid parameter key_ops, %w`, err)
+	}
 	switch {
 	case !hasD && !hasX:
 		return fmt.Errorf(`cose/key/ecdsa: CheckKey: missing parameter d or x`)
@@ -341,7 +351,7 @@ func NewSigner(k key.Key) (key.Signer, error) {
 // Sign implements the key.Signer interface.
 // Sign computes the digital signature for data.
 func (e *ecdsaSigner) Sign(data []byte) ([]byte, error) {
-	if !e.key.Ops().EmptyOrHas(iana.KeyOperationSign) {
+	if err := e.key.CheckOp(iana.KeyOperationSign); err != nil {
 		return nil, fmt.Errorf("cose/key/ecdsa: Signer.Sign: invalid key_ops")
 	}
 
@@ -385,7 +395,7 @@ func NewVerifier(k key.Key) (key.Verifier, error) {
 // Verify implements the key.Verifier interface.
 // Verifies returns nil if signature is a valid signature for data; otherwise returns an error.
 func (e *ecdsaVerifier) Verify(data, sig []byte) error {
-	if !e.key.Ops().EmptyOrHas(iana.KeyOperationVerify) {
+	if err := e.key.CheckOp(iana.KeyOperationVerify); err != nil {
 		return fmt.Errorf("cose/key/ecdsa: Verifier.Verify: invalid key_ops")
 	}
 

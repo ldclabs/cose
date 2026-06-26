@@ -4,6 +4,7 @@
 package ecdsa
 
 import (
+	"bytes"
 	goecdsa "crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -61,6 +62,22 @@ func TestGenerateKey(t *testing.T) {
 		assert.NoError(verifier.Verify([]byte("hello world"), sig))
 		assert.ErrorContains(verifier.Verify([]byte("hello world 1"), sig), "invalid signature")
 	}
+}
+
+func TestInvalidCompressedPublicKeyDoesNotPanic(t *testing.T) {
+	k := key.Key{
+		iana.KeyParameterKty:    iana.KeyTypeEC2,
+		iana.KeyParameterAlg:    iana.AlgorithmES256,
+		iana.EC2KeyParameterCrv: iana.EllipticCurveP_256,
+		iana.EC2KeyParameterX:   bytes.Repeat([]byte{0xff}, 32),
+		iana.EC2KeyParameterY:   false,
+	}
+
+	var err error
+	require.NotPanics(t, func() {
+		_, err = KeyToPublic(k)
+	})
+	assert.ErrorContains(t, err, "invalid compressed public key")
 }
 
 func TestKeyToPrivate(t *testing.T) {

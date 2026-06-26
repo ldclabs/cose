@@ -7,6 +7,8 @@
 package key
 
 import (
+	"fmt"
+
 	"github.com/ldclabs/cose/iana"
 )
 
@@ -60,30 +62,62 @@ func (k Key) Alg() Alg {
 //
 // Reference https://www.iana.org/assignments/cose/cose.xhtml#key-common-parameters
 func (k Key) Ops() Ops {
+	ops, _ := k.OpsChecked()
+	return ops
+}
+
+// OpsChecked returns the key operations, or nil when key_ops is absent.
+func (k Key) OpsChecked() (Ops, error) {
 	if v, ok := k[iana.KeyParameterKeyOps]; ok {
 		switch x := v.(type) {
 		case Ops:
-			return x
-
-		case []int:
+			if len(x) == 0 {
+				return nil, fmt.Errorf("cose/key: Key.OpsChecked: key_ops must not be empty")
+			}
 			ops := make(Ops, len(x))
 			copy(ops, x)
-			return ops
+			return ops, nil
+
+		case []int:
+			if len(x) == 0 {
+				return nil, fmt.Errorf("cose/key: Key.OpsChecked: key_ops must not be empty")
+			}
+			ops := make(Ops, len(x))
+			copy(ops, x)
+			return ops, nil
 
 		case []any:
+			if len(x) == 0 {
+				return nil, fmt.Errorf("cose/key: Key.OpsChecked: key_ops must not be empty")
+			}
 			ops := make(Ops, len(x))
 			for i, v := range x {
 				op, err := ToInt(v)
 				if err != nil {
-					return nil
+					return nil, fmt.Errorf("cose/key: Key.OpsChecked: invalid key_ops value, %w", err)
 				}
 
 				ops[i] = op
 			}
-			return ops
+			return ops, nil
+
+		default:
+			return nil, fmt.Errorf("cose/key: Key.OpsChecked: invalid key_ops type %T", v)
 		}
 	}
 
+	return nil, nil
+}
+
+// CheckOp returns nil when key_ops is absent or includes op.
+func (k Key) CheckOp(op int) error {
+	ops, err := k.OpsChecked()
+	if err != nil {
+		return err
+	}
+	if !ops.EmptyOrHas(op) {
+		return fmt.Errorf("cose/key: Key.CheckOp: missing key_ops %d", op)
+	}
 	return nil
 }
 

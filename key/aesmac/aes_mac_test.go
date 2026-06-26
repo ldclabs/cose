@@ -14,6 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func mac0Data(payload []byte) []byte {
+	return key.MustMarshalCBOR([]any{"MAC0", []byte{}, []byte{}, payload})
+}
+
 func TestAESMAC(t *testing.T) {
 	assert := assert.New(t)
 
@@ -32,13 +36,16 @@ func TestAESMAC(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(k.Kid(), macer.Key().Kid())
 
-		tag, err := macer.MACCreate([]byte("hello world"))
+		data := mac0Data([]byte("hello world"))
+		tag, err := macer.MACCreate(data)
 		require.NoError(t, err)
 		_, tagSize := getKeySize(k.Alg())
 		assert.Equal(tagSize, len(tag))
 
-		assert.NoError(macer.MACVerify([]byte("hello world"), tag))
-		assert.ErrorContains(macer.MACVerify([]byte("hello world 1"), tag), "invalid MAC")
+		assert.NoError(macer.MACVerify(data, tag))
+		assert.ErrorContains(macer.MACVerify(mac0Data([]byte("hello world 1")), tag), "invalid MAC")
+		_, err = macer.MACCreate([]byte("hello world"))
+		assert.ErrorContains(err, "invalid MAC_structure")
 	}
 }
 
@@ -167,26 +174,30 @@ func TestMACer(t *testing.T) {
 	macer, err = New(k)
 	require.NoError(t, err)
 
-	tag, err := macer.MACCreate([]byte("hello world"))
+	data := mac0Data([]byte("hello world"))
+	data1 := mac0Data([]byte("hello world 1"))
+	tag, err := macer.MACCreate(data)
 	require.NoError(t, err)
 
-	assert.NoError(macer.MACVerify([]byte("hello world"), tag))
-	assert.ErrorContains(macer.MACVerify([]byte("hello world 1"), tag), "invalid MAC")
+	assert.NoError(macer.MACVerify(data, tag))
+	assert.ErrorContains(macer.MACVerify(data1, tag), "invalid MAC")
+	_, err = macer.MACCreate(nil)
+	assert.ErrorContains(err, "invalid MAC_structure")
 
 	k.SetOps(iana.KeyOperationMacVerify)
-	_, err = macer.MACCreate([]byte("hello world"))
+	_, err = macer.MACCreate(data)
 	assert.ErrorContains(err, "invalid key_ops")
 
 	k.SetOps(iana.KeyOperationMacCreate)
-	assert.ErrorContains(macer.MACVerify([]byte("hello world"), tag), "invalid key_ops")
+	assert.ErrorContains(macer.MACVerify(data, tag), "invalid key_ops")
 
 	k.SetOps(iana.KeyOperationMacVerify, iana.KeyOperationMacCreate)
-	tag, err = macer.MACCreate([]byte("hello world 1"))
+	tag, err = macer.MACCreate(data1)
 	require.NoError(t, err)
-	assert.NoError(macer.MACVerify([]byte("hello world 1"), tag))
+	assert.NoError(macer.MACVerify(data1, tag))
 
 	macer.(*aesMAC).block, _ = aes.NewCipher(key.GetRandomBytes(16))
-	assert.ErrorContains(macer.MACVerify([]byte("hello world 1"), tag), "invalid MAC")
+	assert.ErrorContains(macer.MACVerify(data1, tag), "invalid MAC")
 }
 
 func TestMACerExamples(t *testing.T) {

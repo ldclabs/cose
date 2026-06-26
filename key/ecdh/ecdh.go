@@ -119,6 +119,9 @@ func keyToPublic(pk key.Key) (*goecdh.PublicKey, error) {
 		}
 		copy(compressed[1:], x)
 		ix, iy = elliptic.UnmarshalCompressed(ecdsaCurve, compressed)
+		if ix == nil || iy == nil {
+			return nil, fmt.Errorf("cose/key/ecdh: keyToPublic: invalid compressed public key")
+		}
 	}
 	k := ecdsa.PublicKey{Curve: ecdsaCurve, X: ix, Y: iy}
 	return k.ECDH()
@@ -177,7 +180,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/ecdh: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationDeriveKey, iana.KeyOperationDeriveBits:
 					if !hasD {
@@ -293,10 +300,6 @@ func ToPublicKey(k key.Key) (key.Key, error) {
 		nk[iana.KeyParameterAlg] = v
 	}
 
-	if _, ok := k[iana.KeyParameterKeyOps]; ok {
-		nk[iana.KeyParameterKeyOps] = key.Ops{}
-	}
-
 	if curve == goecdh.X25519() {
 		nk[iana.OKPKeyParameterX] = data
 		return nk, nil
@@ -361,8 +364,9 @@ func NewECDHer(k key.Key) (*ECDHer, error) {
 // ECDH performs a ECDH exchange and returns the shared secret. The PrivateKey and PublicKey must use the same curve.
 // https://pkg.go.dev/crypto/ecdh#PrivateKey.ECDH
 func (e *ECDHer) ECDH(remotePublic key.Key) ([]byte, error) {
-	if ops := e.key.Ops(); !ops.EmptyOrHas(iana.KeyOperationDeriveKey) &&
-		!ops.EmptyOrHas(iana.KeyOperationDeriveBits) {
+	ops, err := e.key.OpsChecked()
+	if err != nil || (!ops.EmptyOrHas(iana.KeyOperationDeriveKey) &&
+		!ops.EmptyOrHas(iana.KeyOperationDeriveBits)) {
 		return nil, fmt.Errorf("cose/key/ecdh: ECDHer.ECDH: invalid key_ops")
 	}
 

@@ -73,7 +73,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/hmac: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationMacCreate, iana.KeyOperationMacVerify:
 				// continue
@@ -132,7 +136,7 @@ func New(k key.Key) (key.MACer, error) {
 // MACCreate implements the key.MACer interface.
 // MACCreate computes message authentication code (MAC) for the given data.
 func (h *hMAC) MACCreate(data []byte) ([]byte, error) {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationMacCreate) {
+	if err := h.key.CheckOp(iana.KeyOperationMacCreate); err != nil {
 		return nil, fmt.Errorf("cose/key/hmac: MACCreate: invalid key_ops")
 	}
 
@@ -142,7 +146,7 @@ func (h *hMAC) MACCreate(data []byte) ([]byte, error) {
 // MACVerify implements the key.MACer interface.
 // MACVerify verifies whether the given MAC is a correct message authentication code (MAC) the given data.
 func (h *hMAC) MACVerify(data, mac []byte) error {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationMacVerify) {
+	if err := h.key.CheckOp(iana.KeyOperationMacVerify); err != nil {
 		return fmt.Errorf("cose/key/hmac: MACVerify: invalid key_ops")
 	}
 

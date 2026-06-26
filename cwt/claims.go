@@ -6,6 +6,9 @@
 package cwt
 
 import (
+	"fmt"
+
+	"github.com/ldclabs/cose/iana"
 	"github.com/ldclabs/cose/key"
 )
 
@@ -18,6 +21,54 @@ type Claims struct {
 	NotBefore  uint64      `cbor:"5,keyasint,omitempty" json:"nbf,omitempty"` // seconds since epoch
 	IssuedAt   uint64      `cbor:"6,keyasint,omitempty" json:"iat,omitempty"` // seconds since epoch
 	CWTID      key.ByteStr `cbor:"7,keyasint,omitempty" json:"cti,omitempty"`
+
+	expirationSet bool `cbor:"-" json:"-"`
+}
+
+// UnmarshalCBOR implements CBOR unmarshaling while preserving whether exp was
+// explicitly present. A zero numeric date is invalid when present, but a missing
+// exp may be allowed by ValidatorOpts.AllowMissingExpiration.
+func (c *Claims) UnmarshalCBOR(data []byte) error {
+	var cm ClaimsMap
+	if err := cm.UnmarshalCBOR(data); err != nil {
+		return err
+	}
+
+	claims := Claims{}
+	var err error
+	if claims.Issuer, err = cm.GetString(iana.CWTClaimIss); err != nil {
+		return err
+	}
+	if claims.Subject, err = cm.GetString(iana.CWTClaimSub); err != nil {
+		return err
+	}
+	if claims.Audience, err = cm.GetString(iana.CWTClaimAud); err != nil {
+		return err
+	}
+	if cm.Has(iana.CWTClaimExp) {
+		claims.expirationSet = true
+		if claims.Expiration, err = cm.GetUint64(iana.CWTClaimExp); err != nil {
+			return err
+		}
+	}
+	if claims.NotBefore, err = cm.GetUint64(iana.CWTClaimNbf); err != nil {
+		return err
+	}
+	if claims.IssuedAt, err = cm.GetUint64(iana.CWTClaimIat); err != nil {
+		return err
+	}
+	if claims.CWTID, err = cm.GetBytes(iana.CWTClaimCti); err != nil {
+		return err
+	}
+
+	*c = claims
+	return nil
+}
+
+// GoString keeps %#v output focused on public claims, not internal presence bits.
+func (c Claims) GoString() string {
+	return fmt.Sprintf("cwt.Claims{Issuer:%#v, Subject:%#v, Audience:%#v, Expiration:%#x, NotBefore:%#x, IssuedAt:%#x, CWTID:%#v}",
+		c.Issuer, c.Subject, c.Audience, c.Expiration, c.NotBefore, c.IssuedAt, c.CWTID)
 }
 
 // Bytesify returns a CBOR-encoded byte slice.

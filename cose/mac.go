@@ -147,7 +147,10 @@ func (m *MacMessage[T]) Verify(macer key.MACer, externalData []byte) error {
 	}
 
 	m.toMac = m.mm.toMac(externalData)
-	return macer.MACVerify(m.toMac, m.mm.Tag)
+	if err := macer.MACVerify(m.toMac, m.mm.Tag); err != nil {
+		return err
+	}
+	return decodePayload(m.mm.Payload, &m.Payload)
 }
 
 // macMessage represents a COSE_Mac structure to encode and decode.
@@ -233,18 +236,7 @@ func (m *MacMessage[T]) UnmarshalCBOR(data []byte) error {
 		return err
 	}
 
-	if len(mm.Payload) > 0 {
-		switch any(m.Payload).(type) {
-		case []byte:
-			m.Payload = any(mm.Payload).(T)
-		case cbor.RawMessage:
-			m.Payload = any(cbor.RawMessage(mm.Payload)).(T)
-		default:
-			if err := key.UnmarshalCBOR(mm.Payload, &m.Payload); err != nil {
-				return err
-			}
-		}
-	}
+	setRawPayload(mm.Payload, &m.Payload)
 
 	m.Unprotected = mm.Unprotected
 	if err = checkHeaders(m.Protected, m.Unprotected); err != nil {

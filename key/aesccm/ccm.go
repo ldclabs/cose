@@ -16,7 +16,6 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math"
 )
 
@@ -231,7 +230,7 @@ func (c *ccm) Open(dst, nonce, ciphertext, adata []byte) ([]byte, error) {
 	}
 
 	if subtle.ConstantTimeCompare(tag, expectedTag) != 1 {
-		return nil, fmt.Errorf("ccm: t[%X] != et[%X]", tag, expectedTag)
+		return nil, errors.New("ccm: message authentication failed")
 	}
 	return append(dst, plaintext...), nil
 }

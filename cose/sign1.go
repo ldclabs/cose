@@ -125,7 +125,10 @@ func (m *Sign1Message[T]) Verify(verifier key.Verifier, externalData []byte) err
 	}
 
 	m.toSign = m.mm.toSign(externalData)
-	return verifier.Verify(m.toSign, m.mm.Signature)
+	if err := verifier.Verify(m.toSign, m.mm.Signature); err != nil {
+		return err
+	}
+	return decodePayload(m.mm.Payload, &m.Payload)
 }
 
 // sign1Message represents a COSE_Sign1 structure to encode and decode.
@@ -196,18 +199,7 @@ func (m *Sign1Message[T]) UnmarshalCBOR(data []byte) error {
 		return err
 	}
 
-	if len(mm.Payload) > 0 {
-		switch any(m.Payload).(type) {
-		case []byte:
-			m.Payload = any(mm.Payload).(T)
-		case cbor.RawMessage:
-			m.Payload = any(cbor.RawMessage(mm.Payload)).(T)
-		default:
-			if err := key.UnmarshalCBOR(mm.Payload, &m.Payload); err != nil {
-				return err
-			}
-		}
-	}
+	setRawPayload(mm.Payload, &m.Payload)
 
 	m.Unprotected = mm.Unprotected
 	if err = checkHeaders(m.Protected, m.Unprotected); err != nil {

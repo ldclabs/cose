@@ -211,6 +211,10 @@ func TestEncryptor(t *testing.T) {
 	plaintext, err = encryptor.Decrypt(iv, ciphertext, nil)
 	require.NoError(t, err)
 	assert.Equal([]byte("hello world"), plaintext)
+
+	k[iana.KeyParameterKeyOps] = []any{}
+	_, err = encryptor.Decrypt(iv, ciphertext, nil)
+	assert.ErrorContains(err, "invalid key_ops")
 }
 
 func TestEncryptorExamples(t *testing.T) {

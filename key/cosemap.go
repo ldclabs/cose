@@ -281,6 +281,10 @@ func (m CoseMap) Bytesify() []byte {
 }
 
 func toInt(rv reflect.Value) (int, error) {
+	if !rv.IsValid() {
+		return 0, fmt.Errorf("cose/key: ToInt: invalid value <nil>")
+	}
+
 	switch rv.Kind() {
 	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int, reflect.Int64:
 		x := rv.Int()
@@ -297,6 +301,9 @@ func toInt(rv reflect.Value) (int, error) {
 		return 0, fmt.Errorf("cose/key: ToInt: invalid int %v", rv.Interface())
 
 	case reflect.Interface:
+		if rv.IsNil() {
+			return 0, fmt.Errorf("cose/key: ToInt: invalid value <nil>")
+		}
 		return toInt(rv.Elem())
 
 	default:
@@ -305,6 +312,10 @@ func toInt(rv reflect.Value) (int, error) {
 }
 
 func toKey(rv reflect.Value) (any, error) {
+	if !rv.IsValid() {
+		return 0, fmt.Errorf("cose/key: toKey: invalid value <nil>")
+	}
+
 	switch rv.Kind() {
 	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int, reflect.Int64:
 		x := rv.Int()
@@ -324,6 +335,9 @@ func toKey(rv reflect.Value) (any, error) {
 		return rv.String(), nil
 
 	case reflect.Interface:
+		if rv.IsNil() {
+			return 0, fmt.Errorf("cose/key: toKey: invalid value <nil>")
+		}
 		return toKey(rv.Elem())
 
 	default:

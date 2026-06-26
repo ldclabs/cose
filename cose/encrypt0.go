@@ -25,9 +25,10 @@ type Encrypt0Message[T any] struct {
 	// it will not be encoded/decoded by key.MarshalCBOR/key.UnmarshalCBOR.
 	Payload T
 
-	mm       *encrypt0Message
-	toEnc    []byte
-	detached bool
+	mm          *encrypt0Message
+	toEnc       []byte
+	detached    bool
+	generatedIV []byte
 }
 
 // DecryptEncrypt0Message decrypts and decodes a COSE_Encrypt0 object with a Encryptor and returns a *Encrypt0Message.
@@ -76,6 +77,12 @@ func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byt
 			m.Unprotected[iana.HeaderParameterKid] = kid
 		}
 	}
+	if m.generatedIV != nil {
+		if iv, err := m.Unprotected.GetBytes(iana.HeaderParameterIV); err == nil && bytes.Equal(iv, m.generatedIV) {
+			delete(m.Unprotected, iana.HeaderParameterIV)
+		}
+		m.generatedIV = nil
+	}
 	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
 		return err
 	}
@@ -111,6 +118,7 @@ func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byt
 	if !hasIV && !hasPartialIV {
 		iv = key.GetRandomBytes(uint16(ivSize))
 		m.Unprotected[iana.HeaderParameterIV] = iv
+		m.generatedIV = append([]byte(nil), iv...)
 	}
 
 	mm := &encrypt0Message{

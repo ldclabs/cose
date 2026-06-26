@@ -127,7 +127,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/ed25519: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationSign, iana.KeyOperationVerify:
 				// continue
@@ -165,7 +169,10 @@ func CheckKey(k key.Key) error {
 		return fmt.Errorf(`cose/key/ed25519: CheckKey: invalid parameter x`)
 	}
 
-	ops := k.Ops()
+	ops, err := k.OpsChecked()
+	if err != nil {
+		return fmt.Errorf(`cose/key/ed25519: CheckKey: invalid parameter key_ops, %w`, err)
+	}
 	switch {
 	case !hasD && !hasX:
 		return fmt.Errorf(`cose/key/ed25519: CheckKey: missing parameter d or x`)
@@ -246,7 +253,7 @@ func NewSigner(k key.Key) (key.Signer, error) {
 // Sign implements the key.Signer interface.
 // Sign computes the digital signature for data.
 func (e *ed25519Signer) Sign(data []byte) ([]byte, error) {
-	if !e.key.Ops().EmptyOrHas(iana.KeyOperationSign) {
+	if err := e.key.CheckOp(iana.KeyOperationSign); err != nil {
 		return nil, fmt.Errorf("cose/key/ed25519: Signer.Sign: invalid key_ops")
 	}
 
@@ -278,7 +285,7 @@ func NewVerifier(k key.Key) (key.Verifier, error) {
 // Verify implements the key.Verifier interface.
 // Verifies returns nil if signature is a valid signature for data; otherwise returns an error.
 func (e *ed25519Verifier) Verify(data, sig []byte) error {
-	if !e.key.Ops().EmptyOrHas(iana.KeyOperationVerify) {
+	if err := e.key.CheckOp(iana.KeyOperationVerify); err != nil {
 		return fmt.Errorf("cose/key/ed25519: Verifier.Verify: invalid key_ops")
 	}
 

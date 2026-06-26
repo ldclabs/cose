@@ -347,7 +347,7 @@ func TestSign1EdgeCase(t *testing.T) {
 		assert.Equal(byte(0x53), datae[33]) // "S"
 		datae[33] = 0xfa
 		_, err = VerifySign1Message[T](verifier, datae, nil)
-		assert.ErrorContains(err, "invalid UTF-8 string")
+		assert.ErrorContains(err, "invalid signature")
 
 		obj = &Sign1Message[T]{
 			Protected: Headers{

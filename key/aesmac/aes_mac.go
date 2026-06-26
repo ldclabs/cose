@@ -74,7 +74,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/aesmac: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationMacCreate, iana.KeyOperationMacVerify:
 				// continue
@@ -134,8 +138,11 @@ func New(k key.Key) (key.MACer, error) {
 // MACCreate implements the key.MACer interface.
 // MACCreate computes message authentication code (MAC) for the given data.
 func (h *aesMAC) MACCreate(data []byte) ([]byte, error) {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationMacCreate) {
+	if err := h.key.CheckOp(iana.KeyOperationMacCreate); err != nil {
 		return nil, fmt.Errorf("cose/key/aesmac: MACer.MACCreate: invalid key_ops")
+	}
+	if err := checkMACStructure(data); err != nil {
+		return nil, err
 	}
 
 	return h.create(data), nil
@@ -144,8 +151,11 @@ func (h *aesMAC) MACCreate(data []byte) ([]byte, error) {
 // MACVerify implements the key.MACer interface.
 // MACVerify verifies whether the given MAC is a correct message authentication code (MAC) the given data.
 func (h *aesMAC) MACVerify(data, mac []byte) error {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationMacVerify) {
+	if err := h.key.CheckOp(iana.KeyOperationMacVerify); err != nil {
 		return fmt.Errorf("cose/key/aesmac: MACer.MACVerify: invalid key_ops")
+	}
+	if err := checkMACStructure(data); err != nil {
+		return err
 	}
 
 	expectedMAC := h.create(data)
@@ -174,6 +184,27 @@ func (h *aesMAC) create(plaintext []byte) []byte {
 	tag := make([]byte, h.tagSize)
 	copy(tag, sum)
 	return tag
+}
+
+func checkMACStructure(data []byte) error {
+	var macStructure []any
+	if err := key.UnmarshalCBOR(data, &macStructure); err != nil {
+		return fmt.Errorf("cose/key/aesmac: invalid MAC_structure, %w", err)
+	}
+	if len(macStructure) != 4 {
+		return fmt.Errorf("cose/key/aesmac: invalid MAC_structure length %d", len(macStructure))
+	}
+
+	context, ok := macStructure[0].(string)
+	if !ok || (context != "MAC" && context != "MAC0") {
+		return fmt.Errorf("cose/key/aesmac: invalid MAC_structure context")
+	}
+	for i := 1; i < len(macStructure); i++ {
+		if _, ok := macStructure[i].([]byte); !ok {
+			return fmt.Errorf("cose/key/aesmac: invalid MAC_structure field %d", i)
+		}
+	}
+	return nil
 }
 
 // Key implements the key.MACer interface.

@@ -77,7 +77,11 @@ func CheckKey(k key.Key) error {
 			}
 
 		case iana.KeyParameterKeyOps: // optional
-			for _, op := range k.Ops() {
+			ops, err := k.OpsChecked()
+			if err != nil {
+				return fmt.Errorf(`cose/key/aesccm: CheckKey: invalid parameter key_ops, %w`, err)
+			}
+			for _, op := range ops {
 				switch op {
 				case iana.KeyOperationEncrypt, iana.KeyOperationDecrypt:
 				// continue
@@ -137,7 +141,7 @@ func New(k key.Key) (key.Encryptor, error) {
 // Encrypt encrypts a plaintext with the given iv and additional data.
 // It returns the ciphertext or error.
 func (h *aesCCM) Encrypt(iv, plaintext, additionalData []byte) ([]byte, error) {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationEncrypt) {
+	if err := h.key.CheckOp(iana.KeyOperationEncrypt); err != nil {
 		return nil, fmt.Errorf("cose/key/aesccm: Encryptor.Encrypt: invalid key_ops")
 	}
 
@@ -155,7 +159,7 @@ func (h *aesCCM) Encrypt(iv, plaintext, additionalData []byte) ([]byte, error) {
 // Decrypt decrypts a ciphertext with the given iv and additional data.
 // It returns the corresponding plaintext or error.
 func (h *aesCCM) Decrypt(iv, ciphertext, additionalData []byte) ([]byte, error) {
-	if !h.key.Ops().EmptyOrHas(iana.KeyOperationDecrypt) {
+	if err := h.key.CheckOp(iana.KeyOperationDecrypt); err != nil {
 		return nil, fmt.Errorf("cose/key/aesccm: Encryptor.Decrypt: invalid key_ops")
 	}
 	_, tagSize, nonceSize := getKeySize(h.key.Alg())

@@ -44,7 +44,8 @@ func TestAESCCM(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal([]byte("hello world"), plaintext)
 		_, err = encryptor.Decrypt(iv, ciphertext, []byte("aae"))
-		assert.ErrorContains(err, "ccm:")
+		assert.EqualError(err, "ccm: message authentication failed")
+		assert.NotContains(err.Error(), "t[")
 	}
 }
 
@@ -184,7 +185,8 @@ func TestEncryptor(t *testing.T) {
 	assert.Equal([]byte("hello world"), plaintext)
 
 	_, err = encryptor.Decrypt(iv, ciphertext, []byte("aad"))
-	assert.ErrorContains(err, "ccm:")
+	assert.EqualError(err, "ccm: message authentication failed")
+	assert.NotContains(err.Error(), "t[")
 
 	ciphertext, err = encryptor.Encrypt(iv, []byte("hello world"), []byte("aad"))
 	require.NoError(t, err)
@@ -194,7 +196,8 @@ func TestEncryptor(t *testing.T) {
 
 	iv[0] += 1
 	_, err = encryptor.Decrypt(iv, ciphertext, []byte("aad"))
-	assert.ErrorContains(err, "ccm:")
+	assert.EqualError(err, "ccm: message authentication failed")
+	assert.NotContains(err.Error(), "t[")
 
 	k.SetOps(iana.KeyOperationDecrypt)
 	_, err = encryptor.Encrypt(iv, []byte("hello world"), nil)

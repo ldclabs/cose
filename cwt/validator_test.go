@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ldclabs/cose/iana"
+	"github.com/ldclabs/cose/key"
 	_ "github.com/ldclabs/cose/key/ecdsa"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,11 @@ func TestValidator(t *testing.T) {
 		require.NoError(t, err)
 		assert.NoError(va.Validate(&Claims{}))
 		assert.NoError(va.ValidateMap(ClaimsMap{}))
+		var explicitZeroExp Claims
+		require.NoError(t, key.UnmarshalCBOR(key.MustMarshalCBOR(ClaimsMap{
+			iana.CWTClaimExp: uint64(0),
+		}), &explicitZeroExp))
+		assert.ErrorContains(va.Validate(&explicitZeroExp), "token has expired")
 		assert.ErrorContains(va.Validate(&Claims{
 			Expiration: 123,
 		}), "token has expired")

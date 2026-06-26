@@ -33,6 +33,37 @@ func marshalPayload[T any](payload T) ([]byte, error) {
 	}
 }
 
+// setRawPayload records attached bytes without decoding attacker-controlled
+// typed payloads before authentication succeeds.
+func setRawPayload[T any](payload []byte, target *T) {
+	if len(payload) == 0 {
+		return
+	}
+
+	switch any(*target).(type) {
+	case []byte:
+		*target = any(payload).(T)
+	case cbor.RawMessage:
+		*target = any(cbor.RawMessage(payload)).(T)
+	}
+}
+
+func decodePayload[T any](payload []byte, target *T) error {
+	if len(payload) == 0 {
+		return nil
+	}
+
+	switch any(*target).(type) {
+	case []byte:
+		*target = any(payload).(T)
+	case cbor.RawMessage:
+		*target = any(cbor.RawMessage(payload)).(T)
+	default:
+		return key.UnmarshalCBOR(payload, target)
+	}
+	return nil
+}
+
 // --- COSE_Sign1 -------------------------------------------------------------
 
 // SignDetached signs a COSE_Sign1 message over m.Payload but encodes the

@@ -58,6 +58,10 @@ func (v *Validator) Validate(claims *Claims) error {
 		now = v.opts.FixedNow
 	}
 
+	if claims.expirationSet && claims.Expiration == 0 {
+		return fmt.Errorf("cose/cwt: Validator.Validate: token has expired")
+	}
+
 	if claims.Expiration == 0 && !v.opts.AllowMissingExpiration {
 		return fmt.Errorf("cose/cwt: Validator.Validate: token doesn't have an expiration set")
 	}

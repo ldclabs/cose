@@ -91,9 +91,19 @@ func TestKey(t *testing.T) {
 
 		k2[iana.KeyParameterKeyOps] = []any{iana.KeyOperationSign}
 		assert.True(k2.Ops().Has(iana.KeyOperationSign))
+		ops, err := k2.OpsChecked()
+		require.NoError(t, err)
+		assert.Equal(Ops{iana.KeyOperationSign}, ops)
 
 		k2[iana.KeyParameterKeyOps] = []any{"1"}
 		assert.Nil(k2.Ops())
+		_, err = k2.OpsChecked()
+		assert.ErrorContains(err, "invalid key_ops value")
+
+		k2[iana.KeyParameterKeyOps] = []any{}
+		assert.Nil(k2.Ops())
+		_, err = k2.OpsChecked()
+		assert.ErrorContains(err, "key_ops must not be empty")
 	})
 
 	t.Run("Key.BaseIV", func(t *testing.T) {
