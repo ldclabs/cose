@@ -24,13 +24,13 @@ const (
 	AlgorithmA192CBC = -65530
 	// AES-CBC mode with a 256-bit key (RFC 9459)
 	AlgorithmA256CBC = -65529
-	// ECDSA using BrainpoolP512r1 curve and SHA-512 (RFC 9810)
+	// ECDSA using BrainpoolP512r1 curve and SHA-512 (RFC 9864)
 	AlgorithmESB512 = -268
-	// ECDSA using BrainpoolP384r1 curve and SHA-384 (RFC 9810)
+	// ECDSA using BrainpoolP384r1 curve and SHA-384 (RFC 9864)
 	AlgorithmESB384 = -267
-	// ECDSA using BrainpoolP320r1 curve and SHA-384 (RFC 9810)
+	// ECDSA using BrainpoolP320r1 curve and SHA-384 (RFC 9864)
 	AlgorithmESB320 = -266
-	// ECDSA using BrainpoolP256r1 curve and SHA-256 (RFC 9810)
+	// ECDSA using BrainpoolP256r1 curve and SHA-256 (RFC 9864)
 	AlgorithmESB256 = -265
 	// KangarooTwelve256 XOF (RFC 9861)
 	AlgorithmKT256 = -264

@@ -134,3 +134,13 @@ func TestHeaderBytes(t *testing.T) {
 	_, err = h.Bytes()
 	assert.ErrorContains(err, "cbor: ")
 }
+
+func TestTextAlgorithmHeaders(t *testing.T) {
+	k := key.Key{iana.KeyParameterAlg: "example-signature"}
+	protected := defaultProtectedHeaders(k, nil)
+	assert.Equal(t, "example-signature", protected.Get(iana.HeaderParameterAlg))
+	assert.NoError(t, checkKeyAlg(protected, nil, k, "signer"))
+	assert.NoError(t, checkKeyAlg(nil, protected, k, "verifier"))
+	protected[iana.HeaderParameterAlg] = "another-signature"
+	assert.Error(t, checkKeyAlg(protected, nil, k, "verifier"))
+}

@@ -104,11 +104,8 @@ func (m *SignMessage[T]) WithSign(signers key.Signers, externalData []byte) erro
 
 	for _, signer := range signers {
 		sig := &Signature{
-			Protected:   Headers{},
+			Protected:   defaultProtectedHeaders(signer.Key(), nil),
 			Unprotected: Headers{},
-		}
-		if alg := signer.Key().Alg(); alg != iana.AlgorithmReserved {
-			sig.Protected[iana.HeaderParameterAlg] = alg
 		}
 		if kid := signer.Key().Kid(); len(kid) > 0 {
 			sig.Unprotected[iana.HeaderParameterKid] = kid
@@ -142,7 +139,7 @@ func (m *SignMessage[T]) Verify(verifiers key.Verifiers, externalData []byte) er
 	if len(m.mm.Signatures) == 0 {
 		return errors.New("cose/cose: SignMessage.Verify: no signatures")
 	}
-	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+	if err := checkReceivedHeaders(m.Protected, m.Unprotected, m.mm.Protected); err != nil {
 		return err
 	}
 
@@ -156,16 +153,18 @@ func (m *SignMessage[T]) Verify(verifiers key.Verifiers, externalData []byte) er
 		if verifier == nil {
 			return fmt.Errorf("cose/cose: SignMessage.Verify: no verifier for kid h'%s'", kid.String())
 		}
-		if alg, ok, err := headerAlg(sig.Protected, sig.Unprotected); err != nil {
-			return fmt.Errorf("cose/cose: SignMessage.Verify: invalid alg header, %w", err)
-		} else if ok && alg != int(verifier.Key().Alg()) {
-			return fmt.Errorf("cose/cose: SignMessage.Verify: verifier'alg mismatch, expected %d, got %d",
-				alg, verifier.Key().Alg())
+		if err := checkKeyAlg(sig.Protected, sig.Unprotected, verifier.Key(), "verifier"); err != nil {
+			return fmt.Errorf("cose/cose: SignMessage.Verify: %w", err)
 		}
 
 		protected := sig.protected
 		if protected == nil {
-			protected, _ = sig.Protected.Bytes()
+			protected, err = sig.Protected.Bytes()
+			if err != nil {
+				return err
+			}
+		} else if err := validateProtectedState(sig.Protected, protected); err != nil {
+			return err
 		}
 		sig.toSign = m.mm.toSign(protected, externalData)
 		if err = verifier.Verify(sig.toSign, sig.Signature); err != nil {
@@ -181,6 +180,11 @@ func (m *SignMessage[T]) Verify(verifiers key.Verifiers, externalData []byte) er
 func (m *SignMessage[T]) HashEnvelope() (*HashEnvelope, error) {
 	if m == nil {
 		return nil, errors.New("cose/cose: SignMessage.HashEnvelope: nil SignMessage")
+	}
+	if m.mm != nil {
+		if err := validateProtectedState(m.Protected, m.mm.Protected); err != nil {
+			return nil, err
+		}
 	}
 	return HashEnvelopeFromHeaders(m.Protected, m.Unprotected)
 }

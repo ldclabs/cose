@@ -49,10 +49,6 @@ func setRawPayload[T any](payload []byte, target *T) {
 }
 
 func decodePayload[T any](payload []byte, target *T) error {
-	if len(payload) == 0 {
-		return nil
-	}
-
 	switch any(*target).(type) {
 	case []byte:
 		*target = any(payload).(T)

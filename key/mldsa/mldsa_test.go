@@ -141,8 +141,14 @@ func TestMLDSAKeyHardening(t *testing.T) {
 		verifyOnlyPriv[k] = v
 	}
 	verifyOnlyPriv.SetOps(iana.KeyOperationVerify)
-	_, err = mldsa.NewSigner(verifyOnlyPriv)
+	restrictedSigner, err := mldsa.NewSigner(verifyOnlyPriv)
 	assert.ErrorContains(t, err, `missing "sign":1`)
+	assert.True(t, restrictedSigner == nil)
+	restrictedSigner, err = mldsa.NewDeterministicSigner(verifyOnlyPriv)
+	assert.Error(t, err)
+	assert.True(t, restrictedSigner == nil)
+	_, err = verifyOnlyPriv.Verifier()
+	require.NoError(t, err)
 
 	// Mutating key_ops after signer construction is caught on Sign.
 	signer, err := mldsa.NewSigner(priv)
@@ -151,6 +157,8 @@ func TestMLDSAKeyHardening(t *testing.T) {
 	_, err = signer.Sign([]byte("data"))
 	assert.ErrorContains(t, err, "invalid key_ops")
 	priv.SetOps(iana.KeyOperationSign)
+	_, err = priv.Verifier()
+	assert.ErrorContains(t, err, `missing "verify":2`)
 
 	// Public key with sign-only key_ops is rejected.
 	pub, err := mldsa.ToPublicKey(priv)

@@ -12,6 +12,7 @@ import (
 	"github.com/ldclabs/cose/iana"
 	"github.com/ldclabs/cose/key"
 	"github.com/ldclabs/cose/key/aesgcm"
+	"github.com/ldclabs/cose/key/ecdsa"
 	"github.com/ldclabs/cose/key/ed25519"
 	cosehmac "github.com/ldclabs/cose/key/hmac"
 )
@@ -167,7 +168,6 @@ func macTestKey(t *testing.T) key.MACer {
 func TestVerifyRejectsUnprotectedAlgMismatch(t *testing.T) {
 	signer, verifier := sign1TestKeys(t)
 	msg := &Sign1Message[[]byte]{
-		Protected:   Headers{},
 		Unprotected: Headers{iana.HeaderParameterAlg: iana.AlgorithmEdDSA},
 		Payload:     []byte("unprotected-alg"),
 	}
@@ -176,9 +176,57 @@ func TestVerifyRejectsUnprotectedAlgMismatch(t *testing.T) {
 
 	var decoded Sign1Message[[]byte]
 	require.NoError(t, decoded.UnmarshalCBOR(data))
+	require.NoError(t, decoded.Verify(verifier, nil))
 	decoded.Unprotected[iana.HeaderParameterAlg] = iana.AlgorithmES256
 	assert.ErrorContains(t, decoded.Verify(verifier, nil), "verifier'alg mismatch")
 
 	decoded.Unprotected[iana.HeaderParameterAlg] = "not-an-int"
 	assert.ErrorContains(t, decoded.Verify(verifier, nil), "invalid alg header")
+
+	msg.Unprotected[iana.HeaderParameterAlg] = iana.AlgorithmES256
+	assert.ErrorContains(t, msg.WithSign(signer, nil), "signer'alg mismatch")
+}
+
+func TestFullySpecifiedSignatureWithUnrestrictedKey(t *testing.T) {
+	for _, alg := range []int{iana.AlgorithmEd25519, iana.AlgorithmESP256, iana.AlgorithmESP384, iana.AlgorithmESP512} {
+		generate, public := ecdsa.GenerateKey, ecdsa.ToPublicKey
+		if alg == iana.AlgorithmEd25519 {
+			generate, public = ed25519.GenerateKeyWithAlg, ed25519.ToPublicKey
+		}
+		priv, err := generate(alg)
+		require.NoError(t, err)
+		pub, err := public(priv)
+		require.NoError(t, err)
+		delete(priv, iana.KeyParameterAlg)
+		delete(pub, iana.KeyParameterAlg)
+		signer, err := priv.Signer()
+		require.NoError(t, err)
+		verifier, err := pub.Verifier()
+		require.NoError(t, err)
+		msg := Sign1Message[[]byte]{Protected: Headers{iana.HeaderParameterAlg: alg}, Payload: []byte("message")}
+		wire, err := msg.SignAndEncode(signer, nil)
+		require.NoError(t, err)
+		_, err = VerifySign1Message[[]byte](verifier, wire, nil)
+		require.NoError(t, err)
+
+		pub[iana.KeyParameterAlg] = pub.Alg() // explicitly restrict this key to the legacy algorithm
+		_, err = VerifySign1Message[[]byte](verifier, wire, nil)
+		assert.ErrorContains(t, err, "verifier'alg mismatch")
+	}
+}
+
+func TestVerifyUsesAuthenticatedHashEnvelopeHeaders(t *testing.T) {
+	signer, verifier := sign1TestKeys(t)
+	msg := Sign1Message[[]byte]{
+		Protected: Headers{iana.HeaderParameterPayloadHashAlg: iana.AlgorithmSHA_256},
+		Payload:   make([]byte, 32),
+	}
+	wire, err := msg.SignAndEncode(signer, nil)
+	require.NoError(t, err)
+	decoded, err := VerifySign1Message[[]byte](verifier, wire, nil)
+	require.NoError(t, err)
+	decoded.Protected[iana.HeaderParameterPayloadHashAlg] = iana.AlgorithmSHA_512_256
+	assert.Error(t, decoded.Verify(verifier, nil))
+	_, err = decoded.HashEnvelope()
+	assert.Error(t, err)
 }

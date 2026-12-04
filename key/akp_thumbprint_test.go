@@ -6,8 +6,9 @@ package key
 import (
 	"bytes"
 	"crypto"
-	_ "crypto/sha256"
+	"crypto/elliptic"
 	_ "crypto/sha512"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +60,19 @@ func TestAKPKeyAndKtyGuards(t *testing.T) {
 	var badDecoded Key
 	assert.ErrorContains(t, badDecoded.UnmarshalCBOR(badRaw), "must be 1312 bytes")
 	assert.Nil(t, badDecoded)
+
+	badKey := Key{iana.KeyParameterKty: iana.KeyTypeAKP}
+	assert.Nil(t, badKey.Bytesify())
+	_, err = badKey.MarshalText()
+	assert.Error(t, err)
+	_, err = json.Marshal(badKey)
+	assert.Error(t, err)
+	text, err := ByteStr(badRaw).MarshalText()
+	require.NoError(t, err)
+	assert.ErrorContains(t, badDecoded.UnmarshalText(text), "must be 1312 bytes")
+	encoded, err := json.Marshal(ByteStr(badRaw))
+	require.NoError(t, err)
+	assert.ErrorContains(t, json.Unmarshal(encoded, &badDecoded), "must be 1312 bytes")
 
 	// Non-ML-DSA future AKP algorithm passes structural validation when non-empty.
 	customAKP, err := NewAKPPublicKey(-99999, []byte{1, 2, 3, 4})
@@ -203,4 +217,28 @@ func TestRFC9679Thumbprints(t *testing.T) {
 	tpPriv, err := akpPriv.Thumbprint(crypto.SHA256)
 	require.NoError(t, err)
 	assert.Equal(t, tpPub, tpPriv)
+
+	for _, k := range []Key{
+		{iana.KeyParameterKty: iana.KeyTypeOKP, -1: "Ed25519", -2: []byte{1}},
+		{iana.KeyParameterKty: iana.KeyTypeEC2, -1: "P-256", -2: []byte{1}, -3: []byte{2}},
+		{iana.KeyParameterKty: iana.KeyTypeAKP, iana.KeyParameterAlg: "custom", -1: []byte{1}},
+	} {
+		_, err := k.ThumbprintInput()
+		assert.Error(t, err)
+	}
+}
+
+func TestThumbprintPreservesP521CoordinateWidth(t *testing.T) {
+	curve := elliptic.P521().Params()
+	k := Key{
+		iana.KeyParameterKty:    iana.KeyTypeEC2,
+		iana.EC2KeyParameterCrv: iana.EllipticCurveP_521,
+		iana.EC2KeyParameterX:   curve.Gx.Bytes(),
+		iana.EC2KeyParameterY:   curve.Gy.Bytes(),
+	}
+	input, err := k.ThumbprintInput()
+	require.NoError(t, err)
+	k[iana.EC2KeyParameterX] = curve.Gx.FillBytes(make([]byte, 66))
+	k[iana.EC2KeyParameterY] = curve.Gy.FillBytes(make([]byte, 66))
+	assert.Equal(t, k.Bytesify(), input)
 }

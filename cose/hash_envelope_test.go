@@ -96,7 +96,7 @@ func TestHashEnvelopeValidationAndApplication(t *testing.T) {
 	assert.False(t, prot.Has(iana.HeaderParameterPreimageContentType))
 	assert.False(t, prot.Has(iana.HeaderParameterPayloadLocation))
 
-	// Reject content type (3) in either bucket (RFC 9995 §3.1).
+	// Reject content type (3) in either bucket (RFC 9995 §4).
 	assert.ErrorContains(t, minimal.ApplyToProtected(Headers{iana.HeaderParameterContentType: 0}, Headers{}), "content type (3)")
 	assert.ErrorContains(t, minimal.ApplyToProtected(Headers{}, Headers{iana.HeaderParameterContentType: "text/plain"}), "content type (3)")
 

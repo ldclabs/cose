@@ -59,17 +59,10 @@ func (m *Encrypt0Message[T]) EncryptAndEncode(encryptor key.Encryptor, externalD
 // `externalData` can be nil. https://datatracker.ietf.org/doc/html/rfc9052#name-externally-supplied-data
 func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byte) error {
 	if m.Protected == nil {
-		m.Protected = Headers{}
-
-		if alg := encryptor.Key().Alg(); alg != iana.AlgorithmReserved {
-			m.Protected[iana.HeaderParameterAlg] = alg
-		}
-	} else if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(encryptor.Key().Alg()) {
-			return fmt.Errorf("cose/cose: Encrypt0Message.Encrypt: encryptor'alg mismatch, expected %d, got %d",
-				alg, encryptor.Key().Alg())
-		}
+		m.Protected = defaultProtectedHeaders(encryptor.Key(), m.Unprotected)
+	}
+	if err := checkKeyAlg(m.Protected, m.Unprotected, encryptor.Key(), "encryptor"); err != nil {
+		return fmt.Errorf("cose/cose: Encrypt0Message.Encrypt: %w", err)
 	}
 
 	if m.Unprotected == nil {
@@ -150,6 +143,7 @@ func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byt
 	}
 	m.pendingHPKE = nil
 	m.hpkeAborted = false
+	m.detached = false
 	m.mm = mm
 	return nil
 }
@@ -162,11 +156,8 @@ func (m *Encrypt0Message[T]) Decrypt(encryptor key.Encryptor, externalData []byt
 		return errors.New("cose/cose: Encrypt0Message.Decrypt: should call Encrypt0Message.UnmarshalCBOR")
 	}
 
-	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
-		return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: invalid alg header, %w", err)
-	} else if ok && alg != int(encryptor.Key().Alg()) {
-		return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: encryptor'alg mismatch, expected %d, got %d",
-			alg, encryptor.Key().Alg())
+	if err := checkKeyAlg(m.Protected, m.Unprotected, encryptor.Key(), "encryptor"); err != nil {
+		return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: %w", err)
 	}
 
 	var err error
@@ -180,7 +171,7 @@ func (m *Encrypt0Message[T]) Decrypt(encryptor key.Encryptor, externalData []byt
 	if err != nil {
 		return err
 	}
-	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+	if err := checkReceivedHeaders(m.Protected, m.Unprotected, m.mm.Protected); err != nil {
 		return err
 	}
 	if hasIV && hasPartialIV {
@@ -250,7 +241,7 @@ func (mm *encrypt0Message) toEnc(external_aad []byte) []byte {
 // MarshalCBOR implements the CBOR Marshaler interface for Encrypt0Message.
 // It should call `Encrypt0Message.Encrypt` before calling this method.
 func (m *Encrypt0Message[T]) MarshalCBOR() ([]byte, error) {
-	if m.mm == nil || m.mm.Ciphertext == nil {
+	if m.mm == nil || m.mm.Ciphertext == nil || m.pendingHPKE != nil || m.hpkeAborted {
 		return nil, errors.New("cose/cose: Encrypt0Message.MarshalCBOR: should call Encrypt0Message.Encrypt")
 	}
 
@@ -289,16 +280,17 @@ func (m *Encrypt0Message[T]) UnmarshalCBOR(data []byte) error {
 		return err
 	}
 
-	var err error
-	if m.Protected, mm.Protected, err = protectedHeadersFromBytes(mm.Protected); err != nil {
+	protected, raw, err := protectedHeadersFromBytes(mm.Protected)
+	if err != nil {
+		return err
+	}
+	if err := checkHeaders(protected, mm.Unprotected); err != nil {
 		return err
 	}
 
+	m.Protected = protected
 	m.Unprotected = mm.Unprotected
-	if err = checkHeaders(m.Protected, m.Unprotected); err != nil {
-		return err
-	}
-
+	mm.Protected = raw
 	m.pendingHPKE = nil
 	m.hpkeAborted = false
 	m.detached = false

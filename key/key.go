@@ -213,26 +213,43 @@ func (k *Key) UnmarshalCBOR(data []byte) error {
 
 // MarshalText implements encoding/text interface for Key.
 func (k Key) MarshalText() ([]byte, error) {
-	return CoseMap(k).MarshalText()
+	data, err := k.MarshalCBOR()
+	if err != nil {
+		return nil, err
+	}
+	return ByteStr(data).MarshalText()
 }
 
 // UnmarshalText implements encoding/text interface for Key.
 func (k *Key) UnmarshalText(text []byte) error {
-	return (*CoseMap)(k).UnmarshalText(text)
+	var data ByteStr
+	if err := data.UnmarshalText(text); err != nil {
+		return err
+	}
+	return k.UnmarshalCBOR(data)
 }
 
 // MarshalJSON implements encoding/json interface for Key.
 func (k Key) MarshalJSON() ([]byte, error) {
-	return CoseMap(k).MarshalJSON()
+	data, err := k.MarshalCBOR()
+	if err != nil {
+		return nil, err
+	}
+	return ByteStr(data).MarshalJSON()
 }
 
 // UnmarshalJSON implements encoding/json interface for Key.
 func (k *Key) UnmarshalJSON(text []byte) error {
-	return (*CoseMap)(k).UnmarshalJSON(text)
+	var data ByteStr
+	if err := data.UnmarshalJSON(text); err != nil {
+		return err
+	}
+	return k.UnmarshalCBOR(data)
 }
 
 // Bytesify returns a CBOR-encoded byte slice.
 // It returns nil if MarshalCBOR failed.
 func (k Key) Bytesify() []byte {
-	return CoseMap(k).Bytesify()
+	b, _ := k.MarshalCBOR()
+	return b
 }

@@ -19,8 +19,8 @@ This document describes post-quantum COSE capabilities in `github.com/ldclabs/co
 
 - Use `key.NewAKPPublicKey(alg, pub)` and `key.NewAKPPrivateKey(alg, pub, priv)` to construct validated AKP keys.
 - Use `k.AKPPub()` and `k.AKPPriv()` to access labels `-1` and `-2`; both verify `k.Kty() == iana.KeyTypeAKP` before reading type-specific parameters.
-- `Key.MarshalCBOR` and `Key.UnmarshalCBOR` enforce `CheckAKP()` whenever `kty == iana.KeyTypeAKP`, including ML-DSA public key lengths (`1312` / `1952` / `2592` bytes) and 32-byte private seeds.
-- `k.ThumbprintInput()` produces RFC 8949 §4.2.1 Core Deterministic CBOR for `OKP`, uncompressed `EC2` (rejecting compressed boolean `y` per RFC 9679 §4.2), `RSA`, `Symmetric`, `HSS-LMS`, and `AKP` (`{1: 7, 3: alg, -1: pub}`). `k.Thumbprint(crypto.SHA256)` hashes that input.
+- All CBOR, JSON, and text encodings of `key.Key` enforce `CheckAKP()` for AKP keys, including ML-DSA public key lengths (`1312` / `1952` / `2592` bytes) and 32-byte private seeds.
+- `k.ThumbprintInput()` produces RFC 8949 §4.2.1 Core Deterministic CBOR for `OKP`, uncompressed `EC2`, `RSA`, `Symmetric`, `HSS-LMS`, and `AKP` (`{1: 7, 3: alg, -1: pub}`). For EC keys, supply public coordinates and convert compressed points to uncompressed form first. `k.Thumbprint(0)` hashes that input with SHA-256.
 
 ## 2. ML-DSA Signatures (`github.com/ldclabs/cose/key/mldsa`)
 
@@ -42,7 +42,7 @@ See [`examples/sign1-mldsa/main.go`](../examples/sign1-mldsa/main.go) for a comp
 `cose.HashEnvelope` manages protected headers `258` (`payload hash alg`), `259` (`payload preimage content type`), and `260` (`payload location`):
 
 - Requires a recognized IANA COSE hash or XOF algorithm (`IsRecognizedHashAlg`).
-- Rejects `content type (3)` in either header bucket (RFC 9995 §3.1) and rejects `258..=260` in unprotected headers.
+- Rejects `content type (3)` in either header bucket (RFC 9995 §4) and rejects `258..=260` in unprotected headers.
 - `ApplyToProtected` replaces Hash Envelope metadata atomically, clearing omitted optional headers unless doing so would remove a label listed in `crit`.
 - Extract validated metadata with `msg.HashEnvelope()` on `Sign1Message`, `SignMessage`, `Mac0Message`, and `MacMessage`.
 - Labels `258..=260` are not auto-understood by `CheckCriticalHeaders`; pass them explicitly when your application enforces critical Hash Envelope headers.
@@ -54,6 +54,7 @@ Unassigned COSE-HPKE header and algorithm identifiers are intentionally omitted 
 - **Header label validation:** `CanBeHPKELabel` rejects reserved label `0` and all IANA-registered non-HPKE COSE header parameters and header algorithm parameters.
 - **Integrated Encryption (`COSE_Encrypt0`):** `EncryptHPKE`, `EncryptHPKEAndEncode`, `EncryptHPKEDetached`, `DecryptHPKE`, `DecryptHPKEDetached`, `DecryptEncrypt0HPKEMessage`, `DecryptEncrypt0HPKEMessageDetached`, plus two-step `PrepareHPKEEncryption`, `SetHPKECiphertext`, and `PrepareHPKEDecryption`.
 - **Key Encryption (`COSE_recipient`):** `EncryptCEKHPKE`, `DecryptCEKHPKE`, `HPKERecipientStructure`, plus two-step `PrepareHPKECEKEncryption`, `SetHPKEEncryptedCEK`, and `PrepareHPKECEKDecryption`.
+- When a received recipient uses an out-of-band suite, pass the negotiated labels to `PrepareHPKECEKDecryption` or use `DecryptCEKHPKE` with the configured opener. The decryption context exposes the ciphertext, encapsulated key, AAD, and info for an external opener.
 - **Protocol invariants enforced:**
   - Rejects `IV (5)` and `Partial IV (6)` in either bucket; `ek` is unprotected and non-empty; declared `alg` and `psk_id` are protected; out-of-band suites omit `alg`.
   - `mode_psk` requires a non-empty `psk_id` on both seal and open and auto-understands `psk_id` in `crit`; `mode_base` forbids `psk_id` and does not auto-understand it.

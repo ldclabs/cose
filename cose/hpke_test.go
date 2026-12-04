@@ -189,6 +189,10 @@ func TestHPKEEncrypt0IntegratedEncryption(t *testing.T) {
 		detDec, err := DecryptEncrypt0HPKEMessageDetached[[]byte](base, detWire, detCT, []byte("aad"))
 		require.NoError(t, err)
 		assert.Equal(t, []byte("detached hpke payload"), detDec.Payload)
+		// An empty attached bstr still occupies the ciphertext field.
+		attached := key.MustMarshalCBOR(encrypt0Message{Protected: detMsg.mm.Protected, Unprotected: detMsg.Unprotected, Ciphertext: []byte{}})
+		_, err = DecryptEncrypt0HPKEMessageDetached[[]byte](base, attached, detCT, []byte("aad"))
+		assert.ErrorContains(t, err, "attached ciphertext")
 
 		// PSK mode with crit=[psk_id] is auto-understood ONLY in mode_psk.
 		psk := newToyHPKE(testDraftHPKE0, true, []byte("bob"), []byte("psk-1"))
@@ -249,7 +253,7 @@ func TestHPKEEncrypt0IntegratedEncryption(t *testing.T) {
 		require.NoError(t, dec.UnmarshalCBOR(wire))
 		dctx, err := dec.PrepareHPKEDecryption(labels, testDraftHPKE0, true, nil, []byte("aad"))
 		require.NoError(t, err)
-		pt, err := provider.Open(dctx.Enc, dec.mm.Ciphertext, dctx.AAD, dctx.Info)
+		pt, err := provider.Open(dctx.Enc, dctx.Ciphertext, dctx.AAD, dctx.Info)
 		require.NoError(t, err)
 		assert.Equal(t, []byte("two-step payload"), pt)
 
@@ -361,6 +365,9 @@ func TestHPKERecipientKeyEncryptionAndDraft27Vectors(t *testing.T) {
 		})
 		var r Recipient
 		require.NoError(t, r.UnmarshalCBOR(rcptWire))
+		forwarded, err := r.MarshalCBOR()
+		require.NoError(t, err)
+		assert.Equal(t, rcptWire, forwarded)
 
 		rs, err := r.HPKERecipientStructure(iana.AlgorithmA128GCM, nil)
 		require.NoError(t, err)
@@ -382,6 +389,13 @@ func TestHPKERecipientKeyEncryptionAndDraft27Vectors(t *testing.T) {
 		r := &Recipient{}
 		require.NoError(t, r.EncryptCEKHPKE(oob, bytes.Repeat([]byte{0x42}, 16), iana.AlgorithmA128GCM, nil, nil))
 		assert.NoError(t, r.Validate())
+		unknown := &Recipient{Unprotected: Headers{"trace-id": []byte("trace")}, Ciphertext: r.Ciphertext}
+		assert.ErrorContains(t, unknown.Validate(), `missing "alg"`)
+
+		var received Recipient
+		require.NoError(t, received.UnmarshalCBOR(r.Bytesify()))
+		_, err := received.PrepareHPKECEKDecryption(oob.labels, 0, false, nil, iana.AlgorithmA128GCM, nil, nil)
+		require.NoError(t, err)
 
 		// Nested recipients forbidden for COSE-HPKE.
 		parent := &Recipient{}
@@ -433,6 +447,62 @@ func TestHPKERecipientKeyEncryptionAndDraft27Vectors(t *testing.T) {
 		assert.Equal(t, expectedInfo, ctx2.Info)
 		assert.NoError(t, checkHPKEKid(rcpt.Protected, rcpt.Unprotected, []byte("bob")))
 	})
+}
+
+func TestHPKEPrepareErrorsLeaveHeadersIntact(t *testing.T) {
+	provider := newToyHPKE(testDraftHPKE0, true, []byte("bob"), []byte("psk"))
+	prot, unprot := Headers{}, Headers{}
+	msg := Encrypt0Message[any]{Protected: prot, Unprotected: unprot, Payload: make(chan int)}
+	require.Error(t, msg.EncryptHPKE(provider, nil))
+	assert.Empty(t, prot)
+	assert.Empty(t, unprot)
+	msg.Payload = []byte("retry")
+	require.NoError(t, msg.EncryptHPKE(provider, nil))
+	assert.Contains(t, prot, iana.HeaderParameterAlg)
+	assert.Contains(t, unprot, provider.labels.EK)
+
+	r := Recipient{Protected: Headers{}, Unprotected: Headers{"metadata": make(chan int)}}
+	require.Error(t, r.EncryptCEKHPKE(provider, []byte("cek"), iana.AlgorithmA128GCM, nil, nil))
+	assert.Empty(t, r.Protected)
+	delete(r.Unprotected, "metadata")
+	require.NoError(t, r.EncryptCEKHPKE(provider, []byte("cek"), iana.AlgorithmA128GCM, nil, nil))
+}
+
+func TestHPKERecipientRequiresCompletedSealToMarshal(t *testing.T) {
+	provider := newToyHPKE(testDraftHPKE0KE, true, nil, nil)
+	r := &Recipient{}
+	parent := &Recipient{}
+	require.NoError(t, parent.AddRecipient(r))
+	_, err := r.PrepareHPKECEKEncryption(provider.labels, provider.alg, true, nil, nil, iana.AlgorithmA128GCM, nil, nil)
+	require.NoError(t, err)
+	_, err = parent.MarshalCBOR()
+	assert.Error(t, err)
+	provider.failSeal = errors.New("HSM offline")
+	require.Error(t, r.EncryptCEKHPKE(provider, []byte("cek"), iana.AlgorithmA128GCM, nil, nil))
+	_, err = r.MarshalCBOR()
+	assert.Error(t, err)
+
+	provider.failSeal = nil
+	ctx, err := r.PrepareHPKECEKEncryption(provider.labels, provider.alg, true, nil, nil, iana.AlgorithmA128GCM, nil, nil)
+	require.NoError(t, err)
+	sealed, err := provider.Seal(nil, ctx.AAD, ctx.Info)
+	require.NoError(t, err)
+	require.NoError(t, r.SetHPKEEncryptedCEK(provider.labels, sealed.Enc, sealed.Ciphertext))
+	_, err = r.DecryptCEKHPKE(provider, iana.AlgorithmA128GCM, nil, nil)
+	assert.ErrorContains(t, err, "cek must not be empty")
+}
+
+func TestHPKEEmptyPlaintext(t *testing.T) {
+	provider := newToyHPKE(testDraftHPKE0, true, nil, nil)
+	empty := &Encrypt0Message[[]byte]{Payload: []byte{}}
+	wire, err := empty.EncryptHPKEAndEncode(provider, nil)
+	require.NoError(t, err)
+	decoded := &Encrypt0Message[[]byte]{Payload: []byte("previous message")}
+	require.NoError(t, decoded.UnmarshalCBOR(wire))
+	require.NoError(t, decoded.DecryptHPKE(provider, nil))
+	assert.Empty(t, decoded.Payload)
+	_, err = DecryptEncrypt0HPKEMessage[cwt.Claims](provider, wire, nil)
+	assert.Error(t, err)
 }
 
 // stdlibPQHPKE adapts Go 1.26's standard library crypto/hpke (MLKEM768X25519 +

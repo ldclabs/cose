@@ -178,6 +178,9 @@ func CheckKey(k key.Key) error {
 					return fmt.Errorf("cose/key/mldsa: CheckKey: invalid parameter key_ops %d", op)
 				}
 			}
+			if !k.Has(iana.AKPKeyParameterPriv) && !ops.Has(iana.KeyOperationVerify) {
+				return fmt.Errorf(`cose/key/mldsa: CheckKey: invalid parameter key_ops, missing "verify":2`)
+			}
 		default:
 			return fmt.Errorf("cose/key/mldsa: CheckKey: redundant parameter %v", p)
 		}
@@ -206,17 +209,6 @@ func CheckKey(k key.Key) error {
 		if err != nil || len(priv) != SeedSize {
 			return fmt.Errorf("cose/key/mldsa: CheckKey: invalid parameter priv, expected %d bytes", SeedSize)
 		}
-	}
-
-	ops, err := k.OpsChecked()
-	if err != nil {
-		return fmt.Errorf("cose/key/mldsa: CheckKey: invalid parameter key_ops, %w", err)
-	}
-	switch {
-	case hasPriv && !ops.EmptyOrHas(iana.KeyOperationSign):
-		return fmt.Errorf(`cose/key/mldsa: CheckKey: invalid parameter key_ops, missing "sign":1`)
-	case !hasPriv && !ops.EmptyOrHas(iana.KeyOperationVerify):
-		return fmt.Errorf(`cose/key/mldsa: CheckKey: invalid parameter key_ops, missing "verify":2`)
 	}
 
 	if k.Has(iana.KeyParameterKid) {
@@ -270,13 +262,21 @@ type Signer struct {
 // NewSigner creates a key.Signer for the given private ML-DSA AKP COSE_Key
 // using FIPS 204 hedged signing by default.
 func NewSigner(k key.Key) (key.Signer, error) {
-	return NewSignerWithMode(k, SigningModeHedged)
+	signer, err := NewSignerWithMode(k, SigningModeHedged)
+	if err != nil {
+		return nil, err
+	}
+	return signer, nil
 }
 
 // NewDeterministicSigner creates a key.Signer for the given private ML-DSA AKP
 // COSE_Key using FIPS 204 deterministic signing.
 func NewDeterministicSigner(k key.Key) (key.Signer, error) {
-	return NewSignerWithMode(k, SigningModeDeterministic)
+	signer, err := NewSignerWithMode(k, SigningModeDeterministic)
+	if err != nil {
+		return nil, err
+	}
+	return signer, nil
 }
 
 // NewSignerWithMode creates an ML-DSA *Signer configured with the requested
@@ -284,6 +284,9 @@ func NewDeterministicSigner(k key.Key) (key.Signer, error) {
 func NewSignerWithMode(k key.Key, mode SigningMode) (*Signer, error) {
 	if mode != SigningModeHedged && mode != SigningModeDeterministic {
 		return nil, fmt.Errorf("cose/key/mldsa: NewSignerWithMode: invalid signing mode %d", mode)
+	}
+	if err := k.CheckOp(iana.KeyOperationSign); err != nil {
+		return nil, fmt.Errorf(`cose/key/mldsa: NewSigner: invalid key_ops, missing "sign":1: %w`, err)
 	}
 	privKey, err := KeyToPrivate(k)
 	if err != nil {
@@ -343,6 +346,9 @@ type Verifier struct {
 
 // NewVerifier creates a key.Verifier for the given ML-DSA AKP COSE_Key.
 func NewVerifier(k key.Key) (key.Verifier, error) {
+	if err := k.CheckOp(iana.KeyOperationVerify); err != nil {
+		return nil, fmt.Errorf(`cose/key/mldsa: NewVerifier: invalid key_ops, missing "verify":2: %w`, err)
+	}
 	pk, err := ToPublicKey(k)
 	if err != nil {
 		return nil, err

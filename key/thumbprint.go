@@ -5,6 +5,7 @@ package key
 
 import (
 	"crypto"
+	_ "crypto/sha256" // RFC 9679 requires SHA-256 even when only key is imported.
 	"fmt"
 
 	"github.com/fxamacker/cbor/v2"
@@ -31,7 +32,7 @@ func (k Key) ThumbprintInput() ([]byte, error) {
 
 	switch kty {
 	case iana.KeyTypeOKP:
-		crv, err := k.requiredThumbprintLabel(iana.OKPKeyParameterCrv, "crv")
+		crv, err := k.requiredThumbprintInt(iana.OKPKeyParameterCrv, "crv")
 		if err != nil {
 			return nil, err
 		}
@@ -44,11 +45,11 @@ func (k Key) ThumbprintInput() ([]byte, error) {
 		fields[iana.OKPKeyParameterX] = x
 
 	case iana.KeyTypeEC2:
-		crv, err := k.requiredThumbprintLabel(iana.EC2KeyParameterCrv, "crv")
+		crv, err := k.requiredThumbprintInt(iana.EC2KeyParameterCrv, "crv")
 		if err != nil {
 			return nil, err
 		}
-		x, err := k.requiredThumbprintBytes(iana.EC2KeyParameterX, "x")
+		x, err := k.thumbprintCoordinate(iana.EC2KeyParameterX, "x", crv)
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +59,7 @@ func (k Key) ThumbprintInput() ([]byte, error) {
 		if _, err := k.GetBool(iana.EC2KeyParameterY); err == nil {
 			return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: compressed EC2 keys (boolean y) are not allowed per RFC 9679 §4.2")
 		}
-		y, err := k.requiredThumbprintBytes(iana.EC2KeyParameterY, "y")
+		y, err := k.thumbprintCoordinate(iana.EC2KeyParameterY, "y", crv)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +101,7 @@ func (k Key) ThumbprintInput() ([]byte, error) {
 		if err := k.CheckAKP(); err != nil {
 			return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: %w", err)
 		}
-		alg, err := k.requiredThumbprintLabel(iana.KeyParameterAlg, "alg")
+		alg, err := k.requiredThumbprintInt(iana.KeyParameterAlg, "alg")
 		if err != nil {
 			return nil, err
 		}
@@ -132,17 +133,11 @@ func (k Key) Thumbprint(h crypto.Hash) ([]byte, error) {
 	return ComputeHash(h, input)
 }
 
-func (k Key) requiredThumbprintLabel(param int, name string) (any, error) {
+func (k Key) requiredThumbprintInt(param int, name string) (int, error) {
 	if !k.Has(param) {
-		return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: missing required %s parameter", name)
+		return 0, fmt.Errorf("cose/key: Key.ThumbprintInput: missing required %s parameter", name)
 	}
-	if v, err := k.GetInt(param); err == nil {
-		return v, nil
-	}
-	if s, err := k.GetString(param); err == nil {
-		return s, nil
-	}
-	return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: invalid %s parameter type", name)
+	return k.GetInt(param)
 }
 
 func (k Key) requiredThumbprintBytes(param int, name string) ([]byte, error) {
@@ -153,5 +148,37 @@ func (k Key) requiredThumbprintBytes(param int, name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: invalid %s parameter, %w", name, err)
 	}
+	if b == nil {
+		return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: null %s parameter", name)
+	}
 	return b, nil
+}
+
+// RFC 9053 §7.1.1 uses fixed-width coordinates. Older key constructors
+// can omit leading zero octets when converting a coordinate from big.Int.
+func (k Key) thumbprintCoordinate(param int, name string, crv int) ([]byte, error) {
+	b, err := k.requiredThumbprintBytes(param, name)
+	if err != nil {
+		return nil, err
+	}
+	var size int
+	switch crv {
+	case iana.EllipticCurveP_256, iana.EllipticCurveSecp256k1:
+		size = 32
+	case iana.EllipticCurveP_384:
+		size = 48
+	case iana.EllipticCurveP_521:
+		size = 66
+	default:
+		return b, nil
+	}
+	if len(b) == size {
+		return b, nil
+	}
+	if len(b) > size {
+		return nil, fmt.Errorf("cose/key: Key.ThumbprintInput: %s exceeds %d bytes", name, size)
+	}
+	padded := make([]byte, size)
+	copy(padded[size-len(b):], b)
+	return padded, nil
 }

@@ -24,7 +24,7 @@ import (
 //   - 259 (payload preimage content type): optional uint16 CoAP Content-Format or media-type string
 //   - 260 (payload location): optional non-empty URI/string hint
 //
-// Per RFC 9995 §3.1, content type (label 3) MUST NOT be present in either
+// Per RFC 9995 §4, content type (label 3) MUST NOT be present in either
 // header bucket when Hash Envelope metadata is used.
 type HashEnvelope struct {
 	PayloadHashAlg      int
@@ -233,7 +233,7 @@ func checkHashEnvelopeConflictHeaders(protected, unprotected Headers) error {
 		return errors.New("cose/cose: HashEnvelope: payload location (260) MUST be protected")
 	}
 	if protected.Has(iana.HeaderParameterContentType) || unprotected.Has(iana.HeaderParameterContentType) {
-		return errors.New("cose/cose: HashEnvelope: content type (3) MUST NOT be present in a Hash Envelope (RFC 9995 §3.1)")
+		return errors.New("cose/cose: HashEnvelope: content type (3) MUST NOT be present in a Hash Envelope (RFC 9995 §4)")
 	}
 	return nil
 }

@@ -6,6 +6,7 @@
 package cose
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -133,16 +134,92 @@ func headerBytes(protected, unprotected Headers, label any) ([]byte, bool, error
 	return nil, false, nil
 }
 
-func headerAlg(protected, unprotected Headers) (int, bool, error) {
-	if protected.Has(iana.HeaderParameterAlg) {
-		v, err := protected.GetInt(iana.HeaderParameterAlg)
-		return v, true, err
-	}
+func defaultProtectedHeaders(k key.Key, unprotected Headers) Headers {
+	h := Headers{}
 	if unprotected.Has(iana.HeaderParameterAlg) {
-		v, err := unprotected.GetInt(iana.HeaderParameterAlg)
-		return v, true, err
+		return h
 	}
-	return 0, false, nil
+	if name, ok := k.Get(iana.KeyParameterAlg).(string); ok {
+		h[iana.HeaderParameterAlg] = name
+	} else if alg := k.Alg(); alg != iana.AlgorithmReserved {
+		h[iana.HeaderParameterAlg] = alg
+	}
+	return h
+}
+
+func checkKeyAlg(protected, unprotected Headers, k key.Key, role string) error {
+	h := protected
+	if !h.Has(iana.HeaderParameterAlg) {
+		h = unprotected
+	}
+	if !h.Has(iana.HeaderParameterAlg) {
+		return nil
+	}
+	if name, ok := k.Get(iana.KeyParameterAlg).(string); ok {
+		alg, err := h.GetString(iana.HeaderParameterAlg)
+		if err != nil || alg != name || name == "" {
+			return fmt.Errorf("%s'alg mismatch for text algorithm %q", role, name)
+		}
+		return nil
+	}
+	alg, err := h.GetInt(iana.HeaderParameterAlg)
+	if err != nil {
+		return fmt.Errorf("invalid alg header, %w", err)
+	}
+	if alg == iana.AlgorithmReserved {
+		return errors.New("invalid alg header, algorithm 0 is reserved")
+	}
+	if alg == int(k.Alg()) {
+		return nil
+	}
+	// A key without an explicit alg can also use its curve's fully specified
+	// RFC 9864 identifier. A key with an explicit alg is restricted to it.
+	if !k.Has(iana.KeyParameterAlg) && matchesSigningCurve(alg, k) {
+		return nil
+	}
+	return fmt.Errorf("%s'alg mismatch, expected %d, got %d", role, alg, k.Alg())
+}
+
+func matchesSigningCurve(alg int, k key.Key) bool {
+	crv, _ := k.GetInt(iana.EC2KeyParameterCrv) // also OKPKeyParameterCrv
+	switch alg {
+	case iana.AlgorithmEd25519:
+		return k.Kty() == iana.KeyTypeOKP && crv == iana.EllipticCurveEd25519
+	case iana.AlgorithmESP256:
+		return k.Kty() == iana.KeyTypeEC2 && crv == iana.EllipticCurveP_256
+	case iana.AlgorithmESP384:
+		return k.Kty() == iana.KeyTypeEC2 && crv == iana.EllipticCurveP_384
+	case iana.AlgorithmESP512:
+		return k.Kty() == iana.KeyTypeEC2 && crv == iana.EllipticCurveP_521
+	}
+	return false
+}
+
+func checkReceivedHeaders(protected, unprotected Headers, raw []byte) error {
+	if err := checkHeaders(protected, unprotected); err != nil {
+		return err
+	}
+	return validateProtectedState(protected, raw)
+}
+
+// Compare the public header map to the authenticated bytes, allowing peers
+// to encode the same map in a different order.
+func validateProtectedState(protected Headers, raw []byte) error {
+	encoded, err := protected.Bytes()
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(encoded, raw) {
+		return nil
+	}
+	original, err := HeadersFromBytes(raw)
+	if err == nil {
+		canonical, err := original.Bytes()
+		if err == nil && bytes.Equal(encoded, canonical) {
+			return nil
+		}
+	}
+	return errors.New("cose/cose: protected headers modified after decode/prepare")
 }
 
 // CheckCriticalHeaders verifies that every label listed in the protected "crit"

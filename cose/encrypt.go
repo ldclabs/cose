@@ -78,17 +78,10 @@ func (m *EncryptMessage[T]) Recipients() []*Recipient {
 // `externalData` can be nil. https://datatracker.ietf.org/doc/html/rfc9052#name-externally-supplied-data.
 func (m *EncryptMessage[T]) Encrypt(encryptor key.Encryptor, externalData []byte) error {
 	if m.Protected == nil {
-		m.Protected = Headers{}
-
-		if alg := encryptor.Key().Alg(); alg != iana.AlgorithmReserved {
-			m.Protected[iana.HeaderParameterAlg] = alg
-		}
-	} else if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(encryptor.Key().Alg()) {
-			return fmt.Errorf("cose/cose: EncryptMessage.Encrypt: encryptor'alg mismatch, expected %d, got %d",
-				alg, encryptor.Key().Alg())
-		}
+		m.Protected = defaultProtectedHeaders(encryptor.Key(), m.Unprotected)
+	}
+	if err := checkKeyAlg(m.Protected, m.Unprotected, encryptor.Key(), "encryptor"); err != nil {
+		return fmt.Errorf("cose/cose: EncryptMessage.Encrypt: %w", err)
 	}
 
 	if m.Unprotected == nil {
@@ -180,11 +173,8 @@ func (m *EncryptMessage[T]) Decrypt(encryptor key.Encryptor, externalData []byte
 		return errors.New("cose/cose: EncryptMessage.Decrypt: should call EncryptMessage.UnmarshalCBOR")
 	}
 
-	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
-		return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: invalid alg header, %w", err)
-	} else if ok && alg != int(encryptor.Key().Alg()) {
-		return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: encryptor'alg mismatch, expected %d, got %d",
-			alg, encryptor.Key().Alg())
+	if err := checkKeyAlg(m.Protected, m.Unprotected, encryptor.Key(), "encryptor"); err != nil {
+		return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: %w", err)
 	}
 
 	var err error
@@ -198,7 +188,7 @@ func (m *EncryptMessage[T]) Decrypt(encryptor key.Encryptor, externalData []byte
 	if err != nil {
 		return err
 	}
-	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+	if err := checkReceivedHeaders(m.Protected, m.Unprotected, m.mm.Protected); err != nil {
 		return err
 	}
 	if hasIV && hasPartialIV {

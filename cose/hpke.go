@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/fxamacker/cbor/v2"
 
@@ -170,6 +171,9 @@ type HPKEDecryptContext struct {
 	Info  []byte
 	Enc   []byte
 	PSKID []byte
+	// Ciphertext refers to the message's ciphertext bytes. It is nil when
+	// the decoded message carries a detached ciphertext.
+	Ciphertext []byte
 }
 
 // HPKERecipientStructure builds the deterministic CBOR-encoded COSE-HPKE
@@ -242,14 +246,10 @@ func newPreparedHPKEHeaders(labels HPKEHeaderLabels, unprotected Headers, payloa
 	if err != nil {
 		return nil, err
 	}
-	var payloadCopy []byte
-	if payload != nil {
-		payloadCopy = append([]byte(nil), payload...)
-	}
 	return &preparedHPKEHeaders{
 		labels:       labels,
 		unprotDigest: unprotDigest,
-		payloadBytes: payloadCopy,
+		payloadBytes: bytes.Clone(payload),
 	}, nil
 }
 
@@ -310,9 +310,17 @@ func requireNonEmptyPSKID(pskID []byte) error {
 	return nil
 }
 
-// prepareHPKEHeaders validates and populates COSE-HPKE headers transactionally.
-// On any error, all inserted parameters are rolled back so callers never observe
-// partially mutated headers.
+// copyHeaders preserves a caller-owned map when committing prepared headers.
+func copyHeaders(dst, src Headers) Headers {
+	if dst == nil {
+		dst = make(Headers, len(src))
+	}
+	maps.Copy(dst, src)
+	return dst
+}
+
+// prepareHPKEHeaders populates working copies of the header maps. The caller
+// commits them after payload and header serialization have also succeeded.
 func prepareHPKEHeaders(
 	protected, unprotected Headers,
 	labels HPKEHeaderLabels,
@@ -322,36 +330,11 @@ func prepareHPKEHeaders(
 	kidInProtected bool,
 	expectedPSKID []byte,
 ) ([]byte, error) {
-	normLabels, err := labels.normalized()
-	if err != nil {
-		return nil, err
-	}
 	if err := requireNonEmptyPSKID(expectedPSKID); err != nil {
 		return nil, err
 	}
-	if err := validateHPKEHeaderPlacement(protected, unprotected, normLabels); err != nil {
+	if err := validateHPKEHeaderPlacement(protected, unprotected, labels); err != nil {
 		return nil, err
-	}
-
-	var (
-		insertedAlg       bool
-		insertedKidProt   bool
-		insertedKidUnprot bool
-		insertedPSKID     bool
-	)
-	rollback := func() {
-		if insertedAlg {
-			delete(protected, iana.HeaderParameterAlg)
-		}
-		if insertedKidProt {
-			delete(protected, iana.HeaderParameterKid)
-		}
-		if insertedKidUnprot {
-			delete(unprotected, iana.HeaderParameterKid)
-		}
-		if insertedPSKID {
-			delete(protected, normLabels.PSKID)
-		}
 	}
 
 	// Validate or insert alg (protected only for HPKE).
@@ -369,7 +352,6 @@ func prepareHPKEHeaders(
 			}
 		} else {
 			protected[iana.HeaderParameterAlg] = expectedAlg
-			insertedAlg = true
 		}
 	} else {
 		if protected.Has(iana.HeaderParameterAlg) {
@@ -381,54 +363,40 @@ func prepareHPKEHeaders(
 	if len(expectedKid) > 0 {
 		existingKid, hasKid, err := headerBytes(protected, unprotected, iana.HeaderParameterKid)
 		if err != nil {
-			rollback()
 			return nil, fmt.Errorf("cose/cose: COSE-HPKE invalid kid header, %w", err)
 		}
 		if hasKid {
 			if !bytes.Equal(existingKid, expectedKid) {
-				rollback()
 				return nil, errors.New("cose/cose: COSE-HPKE kid mismatch")
 			}
 		} else if kidInProtected {
 			protected[iana.HeaderParameterKid] = append([]byte(nil), expectedKid...)
-			insertedKidProt = true
 		} else {
 			unprotected[iana.HeaderParameterKid] = append([]byte(nil), expectedKid...)
-			insertedKidUnprot = true
 		}
 	}
 
 	// Validate or insert psk_id (protected only in mode_psk; forbidden in mode_base).
 	if expectedPSKID != nil {
-		if protected.Has(normLabels.PSKID) {
-			existingPSK, err := protected.GetBytes(normLabels.PSKID)
+		if protected.Has(labels.PSKID) {
+			existingPSK, err := protected.GetBytes(labels.PSKID)
 			if err != nil {
-				rollback()
 				return nil, fmt.Errorf("cose/cose: COSE-HPKE invalid psk_id header, %w", err)
 			}
 			if !bytes.Equal(existingPSK, expectedPSKID) {
-				rollback()
 				return nil, errors.New("cose/cose: COSE-HPKE psk_id mismatch")
 			}
 		} else {
-			protected[normLabels.PSKID] = append([]byte(nil), expectedPSKID...)
-			insertedPSKID = true
+			protected[labels.PSKID] = append([]byte(nil), expectedPSKID...)
 		}
-	} else if protected.Has(normLabels.PSKID) {
-		rollback()
+	} else if protected.Has(labels.PSKID) {
 		return nil, errors.New("cose/cose: COSE-HPKE mode_base must not carry a psk_id header parameter")
 	}
 
 	if err := checkHeaders(protected, unprotected); err != nil {
-		rollback()
 		return nil, err
 	}
-	protectedRaw, err := protected.Bytes()
-	if err != nil {
-		rollback()
-		return nil, err
-	}
-	return protectedRaw, nil
+	return protected.Bytes()
 }
 
 func extractHPKEDecryptionHeaders(
@@ -522,42 +490,6 @@ func checkHPKEKid(protected, unprotected Headers, expectedKid []byte) error {
 	}
 	if hasKid && !bytes.Equal(msgKid, expectedKid) {
 		return errors.New("cose/cose: COSE-HPKE kid mismatch")
-	}
-	return nil
-}
-
-// validateProtectedState verifies that mutable map headers still semantically
-// match the authenticated protectedRaw bytes captured on decode/prepare without
-// replacing non-canonical wire bytes.
-func validateProtectedState(protected Headers, protectedRaw []byte) error {
-	if len(protected) == 0 {
-		if len(protectedRaw) == 0 {
-			return nil
-		}
-		decoded, raw, err := protectedHeadersFromBytes(protectedRaw)
-		if err != nil || len(decoded) != 0 || len(raw) != 0 {
-			return errors.New("cose/cose: protected headers modified after decode/prepare")
-		}
-		return nil
-	}
-	encoded, err := protected.Bytes()
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(encoded, protectedRaw) {
-		return nil
-	}
-	// Semantic fallback for decoded non-canonical protected headers.
-	decoded, err := HeadersFromBytes(protectedRaw)
-	if err != nil {
-		return errors.New("cose/cose: protected headers modified after decode/prepare")
-	}
-	canonicalDecoded, err := decoded.Bytes()
-	if err != nil {
-		return errors.New("cose/cose: protected headers modified after decode/prepare")
-	}
-	if !bytes.Equal(encoded, canonicalDecoded) {
-		return errors.New("cose/cose: protected headers modified after decode/prepare")
 	}
 	return nil
 }

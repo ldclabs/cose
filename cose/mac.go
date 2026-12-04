@@ -77,17 +77,10 @@ func (m *MacMessage[T]) Recipients() []*Recipient {
 // `externalData` can be nil. https://datatracker.ietf.org/doc/html/rfc9052#name-externally-supplied-data.
 func (m *MacMessage[T]) Compute(macer key.MACer, externalData []byte) error {
 	if m.Protected == nil {
-		m.Protected = Headers{}
-
-		if alg := macer.Key().Alg(); alg != iana.AlgorithmReserved {
-			m.Protected[iana.HeaderParameterAlg] = alg
-		}
-	} else if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(macer.Key().Alg()) {
-			return fmt.Errorf("cose/cose: MacMessage.Compute: macer'alg mismatch, expected %d, got %d",
-				alg, macer.Key().Alg())
-		}
+		m.Protected = defaultProtectedHeaders(macer.Key(), m.Unprotected)
+	}
+	if err := checkKeyAlg(m.Protected, m.Unprotected, macer.Key(), "macer"); err != nil {
+		return fmt.Errorf("cose/cose: MacMessage.Compute: %w", err)
 	}
 
 	if m.Unprotected == nil {
@@ -137,15 +130,12 @@ func (m *MacMessage[T]) Verify(macer key.MACer, externalData []byte) error {
 	if m.mm == nil || m.mm.Tag == nil {
 		return errors.New("cose/cose: MacMessage.Verify: should call MacMessage.UnmarshalCBOR")
 	}
-	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+	if err := checkReceivedHeaders(m.Protected, m.Unprotected, m.mm.Protected); err != nil {
 		return err
 	}
 
-	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
-		return fmt.Errorf("cose/cose: MacMessage.Verify: invalid alg header, %w", err)
-	} else if ok && alg != int(macer.Key().Alg()) {
-		return fmt.Errorf("cose/cose: MacMessage.Verify: macer'alg mismatch, expected %d, got %d",
-			alg, macer.Key().Alg())
+	if err := checkKeyAlg(m.Protected, m.Unprotected, macer.Key(), "macer"); err != nil {
+		return fmt.Errorf("cose/cose: MacMessage.Verify: %w", err)
 	}
 
 	m.toMac = m.mm.toMac(externalData)
@@ -160,6 +150,11 @@ func (m *MacMessage[T]) Verify(macer key.MACer, externalData []byte) error {
 func (m *MacMessage[T]) HashEnvelope() (*HashEnvelope, error) {
 	if m == nil {
 		return nil, errors.New("cose/cose: MacMessage.HashEnvelope: nil MacMessage")
+	}
+	if m.mm != nil {
+		if err := validateProtectedState(m.Protected, m.mm.Protected); err != nil {
+			return nil, err
+		}
 	}
 	return HashEnvelopeFromHeaders(m.Protected, m.Unprotected)
 }

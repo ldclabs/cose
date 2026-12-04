@@ -27,15 +27,7 @@ func (m *Encrypt0Message[T]) EncryptHPKE(sealer HPKESealer, externalData []byte)
 		return err
 	}
 
-	plaintext, err := marshalPayload(m.Payload)
-	if err != nil {
-		m.pendingHPKE = nil
-		m.hpkeAborted = true
-		m.mm = nil
-		return err
-	}
-
-	sealed, err := sealer.Seal(plaintext, ctx.AAD, ctx.Info)
+	sealed, err := sealer.Seal(m.pendingHPKE.payloadBytes, ctx.AAD, ctx.Info)
 	if err != nil {
 		m.pendingHPKE = nil
 		m.hpkeAborted = true
@@ -49,8 +41,7 @@ func (m *Encrypt0Message[T]) EncryptHPKE(sealer HPKESealer, externalData []byte)
 		return err
 	}
 
-	normLabels, _ := labels.normalized()
-	m.Unprotected[normLabels.EK] = append([]byte(nil), sealed.Enc...)
+	m.Unprotected[m.pendingHPKE.labels.EK] = append([]byte(nil), sealed.Enc...)
 	m.mm.Ciphertext = append([]byte(nil), sealed.Ciphertext...)
 	m.detached = false
 	m.pendingHPKE = nil
@@ -98,41 +89,25 @@ func (m *Encrypt0Message[T]) PrepareHPKEEncryption(
 		return HPKEContext{}, err
 	}
 
-	protNil := m.Protected == nil
-	unprotNil := m.Unprotected == nil
-	if protNil {
-		m.Protected = Headers{}
-	}
-	if unprotNil {
-		m.Unprotected = Headers{}
-	}
-	restoreMaps := func() {
-		if protNil {
-			m.Protected = nil
-		}
-		if unprotNil {
-			m.Unprotected = nil
-		}
-	}
-
-	protectedRaw, err := prepareHPKEHeaders(m.Protected, m.Unprotected, normLabels, alg, hasAlg, kid, false, pskID)
+	protected := copyHeaders(nil, m.Protected)
+	unprotected := copyHeaders(nil, m.Unprotected)
+	protectedRaw, err := prepareHPKEHeaders(protected, unprotected, normLabels, alg, hasAlg, kid, false, pskID)
 	if err != nil {
-		restoreMaps()
 		return HPKEContext{}, err
 	}
 
 	plaintext, err := marshalPayload(m.Payload)
 	if err != nil {
-		restoreMaps()
 		return HPKEContext{}, err
 	}
 
-	pending, err := newPreparedHPKEHeaders(normLabels, m.Unprotected, plaintext)
+	pending, err := newPreparedHPKEHeaders(normLabels, unprotected, plaintext)
 	if err != nil {
-		restoreMaps()
 		return HPKEContext{}, err
 	}
 
+	m.Protected = copyHeaders(m.Protected, protected)
+	m.Unprotected = copyHeaders(m.Unprotected, unprotected)
 	delete(m.Unprotected, normLabels.EK)
 	mm := &encrypt0Message{
 		Protected:   protectedRaw,
@@ -190,6 +165,9 @@ func (m *Encrypt0Message[T]) SetHPKECiphertext(labels HPKEHeaderLabels, enc, cip
 		}
 		if err := m.pendingHPKE.check(normLabels, m.Unprotected, plaintext, true); err != nil {
 			return err
+		}
+		if m.Unprotected == nil {
+			m.Unprotected = Headers{}
 		}
 		m.Unprotected[normLabels.EK] = append([]byte(nil), enc...)
 		m.mm.Unprotected = m.Unprotected
@@ -277,10 +255,11 @@ func (m *Encrypt0Message[T]) PrepareHPKEDecryption(
 	aad := m.mm.toEnc(externalData)
 	m.toEnc = aad
 	return HPKEDecryptContext{
-		AAD:   aad,
-		Info:  []byte{},
-		Enc:   enc,
-		PSKID: extractedPSKID,
+		AAD:        aad,
+		Info:       []byte{},
+		Enc:        enc,
+		PSKID:      extractedPSKID,
+		Ciphertext: m.mm.Ciphertext,
 	}, nil
 }
 
@@ -312,7 +291,7 @@ func (m *Encrypt0Message[T]) DecryptHPKE(opener HPKEOpener, externalData []byte)
 		return err
 	}
 
-	plaintext, err := opener.Open(ctx.Enc, m.mm.Ciphertext, ctx.AAD, ctx.Info)
+	plaintext, err := opener.Open(ctx.Enc, ctx.Ciphertext, ctx.AAD, ctx.Info)
 	if err != nil {
 		return fmt.Errorf("cose/cose: Encrypt0Message.DecryptHPKE: %w", err)
 	}
@@ -331,17 +310,16 @@ func (m *Encrypt0Message[T]) DecryptHPKEDetached(opener HPKEOpener, ciphertext, 
 	if len(ciphertext) == 0 {
 		return errors.New("cose/cose: Encrypt0Message.DecryptHPKEDetached: empty ciphertext")
 	}
-	if len(m.mm.Ciphertext) > 0 {
+	if m.mm.Ciphertext != nil {
 		return errors.New("cose/cose: Encrypt0Message.DecryptHPKEDetached: message already contains an attached ciphertext")
 	}
 
-	prev := m.mm.Ciphertext
 	m.mm.Ciphertext = ciphertext
-	m.detached = true
 	if err := m.DecryptHPKE(opener, externalData); err != nil {
-		m.mm.Ciphertext = prev
+		m.mm.Ciphertext = nil
 		return err
 	}
+	m.detached = true
 	return nil
 }
 
