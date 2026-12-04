@@ -159,7 +159,8 @@ func CheckKey(k key.Key) error {
 
 		case iana.KeyParameterAlg: // optional
 			switch k.Alg() {
-			case iana.AlgorithmES256, iana.AlgorithmES384, iana.AlgorithmES512:
+			case iana.AlgorithmES256, iana.AlgorithmES384, iana.AlgorithmES512,
+				iana.AlgorithmESP256, iana.AlgorithmESP384, iana.AlgorithmESP512:
 			// continue
 			default:
 				return fmt.Errorf(`cose/key/ecdsa: CheckKey: algorithm mismatch %d`, k.Alg())
@@ -467,11 +468,11 @@ func os2ip(x []byte) *big.Int {
 
 func getCurve(alg key.Alg) (elliptic.Curve, int) {
 	switch alg {
-	case iana.AlgorithmES256:
+	case iana.AlgorithmES256, iana.AlgorithmESP256:
 		return elliptic.P256(), iana.EllipticCurveP_256
-	case iana.AlgorithmES384:
+	case iana.AlgorithmES384, iana.AlgorithmESP384:
 		return elliptic.P384(), iana.EllipticCurveP_384
-	case iana.AlgorithmES512:
+	case iana.AlgorithmES512, iana.AlgorithmESP512:
 		return elliptic.P521(), iana.EllipticCurveP_521
 	default:
 		return nil, 0

@@ -4,7 +4,7 @@
 [![Codecov](https://codecov.io/gh/ldclabs/cose/branch/main/graph/badge.svg)](https://codecov.io/gh/ldclabs/cose)
 [![CodeQL](https://github.com/ldclabs/cose/actions/workflows/codeql.yml/badge.svg)](https://github.com/ldclabs/cose/actions/workflows/codeql.yml)
 [![License](http://img.shields.io/badge/license-mit-blue.svg?style=flat-square)](https://raw.githubusercontent.com/ldclabs/cose/main/LICENSE)
-[![Installation](https://img.shields.io/badge/go-%3E%3D%201.25-blue)](#installation)
+[![Installation](https://img.shields.io/badge/go-%3E%3D%201.26-blue)](#installation)
 [![Go Reference](https://pkg.go.dev/badge/github.com/ldclabs/cose.svg)](https://pkg.go.dev/github.com/ldclabs/cose)
 
 A Go library for [CBOR Object Signing and Encryption (COSE)][cose-spec] and [CBOR Web Token (CWT)][cwt-spec].
@@ -41,12 +41,14 @@ The implementation targets interoperability, explicit algorithm selection, and p
 ## Highlights
 
 - Full COSE key object modeling and conversion helpers.
-- Built-in support for common algorithms:
-  - Signature: ECDSA, Ed25519
-  - Encryption: AES-CCM, AES-GCM, ChaCha20/Poly1305
+- Built-in support for common and post-quantum algorithms:
+  - Signature: ECDSA (`ES256/384/512`, RFC 9864 `ESP256/384/512`), Ed25519 (`EdDSA`, RFC 9864 `Ed25519`), ML-DSA (`ML-DSA-44/65/87`, RFC 9964 AKP keys with hedged default and explicit deterministic signing)
+  - Encryption: AES-CCM, AES-GCM, ChaCha20/Poly1305, plus COSE-HPKE (`draft-ietf-cose-hpke-27`) protocol abstraction for Integrated Encryption and Key Encryption
   - MAC: AES-CBC-MAC, HMAC
   - KDF: HKDF (SHA and AES variants)
   - ECDH: P-256, P-384, P-521, X25519
+- RFC 9679 / RFC 9964 §6 COSE Key Thumbprints (`Key.ThumbprintInput`, `Key.Thumbprint`) and RFC 9995 COSE Hash Envelope (`cose.HashEnvelope`).
+- Post-quantum guide: [docs/post-quantum.md](docs/post-quantum.md).
 - Generic APIs for typed payload signing/verification and encryption/decryption.
 - Explicit detached-content APIs (`SignDetached`, `ComputeDetached`,
   `EncryptDetached`, `VerifyDetached`, `DecryptDetached`) for COSE messages
@@ -87,6 +89,7 @@ Library code can import only the concrete algorithm packages it needs:
 import (
 	_ "github.com/ldclabs/cose/key/ed25519"
 	_ "github.com/ldclabs/cose/key/ecdsa"
+	_ "github.com/ldclabs/cose/key/mldsa"
 	_ "github.com/ldclabs/cose/key/aesgcm"
 	_ "github.com/ldclabs/cose/key/aesccm"
 	_ "github.com/ldclabs/cose/key/chacha20poly1305"
@@ -176,8 +179,9 @@ func main() {
 | [key](https://pkg.go.dev/github.com/ldclabs/cose/key)                                   | `github.com/ldclabs/cose/key`                  | COSE key objects, interfaces, registries, and CBOR helpers.        |
 | [iana](https://pkg.go.dev/github.com/ldclabs/cose/iana)                                 | `github.com/ldclabs/cose/iana`                 | Constants for COSE/CWT/CBOR IANA registries.                       |
 | [key/all](https://pkg.go.dev/github.com/ldclabs/cose/key/all)                           | `github.com/ldclabs/cose/key/all`              | Aggregate side-effect import for built-in algorithm packages.      |
-| [key/ed25519](https://pkg.go.dev/github.com/ldclabs/cose/key/ed25519)                   | `github.com/ldclabs/cose/key/ed25519`          | Ed25519 signing support.                                           |
-| [key/ecdsa](https://pkg.go.dev/github.com/ldclabs/cose/key/ecdsa)                       | `github.com/ldclabs/cose/key/ecdsa`            | ECDSA signing support.                                             |
+| [key/ed25519](https://pkg.go.dev/github.com/ldclabs/cose/key/ed25519)                   | `github.com/ldclabs/cose/key/ed25519`          | Ed25519 signing support (`EdDSA` and RFC 9864 `Ed25519`).          |
+| [key/ecdsa](https://pkg.go.dev/github.com/ldclabs/cose/key/ecdsa)                       | `github.com/ldclabs/cose/key/ecdsa`            | ECDSA signing support (`ES*` and RFC 9864 `ESP*`).                 |
+| [key/mldsa](https://pkg.go.dev/github.com/ldclabs/cose/key/mldsa)                       | `github.com/ldclabs/cose/key/mldsa`            | ML-DSA-44/65/87 post-quantum signing support (RFC 9964 AKP).       |
 | [key/ecdh](https://pkg.go.dev/github.com/ldclabs/cose/key/ecdh)                         | `github.com/ldclabs/cose/key/ecdh`             | ECDH key agreement support.                                        |
 | [key/hmac](https://pkg.go.dev/github.com/ldclabs/cose/key/hmac)                         | `github.com/ldclabs/cose/key/hmac`             | HMAC support.                                                      |
 | [key/aesmac](https://pkg.go.dev/github.com/ldclabs/cose/key/aesmac)                     | `github.com/ldclabs/cose/key/aesmac`           | AES-CBC-MAC support.                                               |
@@ -193,6 +197,7 @@ func main() {
 - Algorithm package examples/tests: `key/**/**/*_test.go`
 - Runnable recipes:
   - `go run ./examples/sign1-cwt`
+  - `go run ./examples/sign1-mldsa`
   - `go run ./examples/encrypt0-cwt`
   - `go run ./examples/detached-sign1`
 

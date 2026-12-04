@@ -51,6 +51,8 @@ const (
 	KeyTypeHSS_LMS = 5
 	// WalnutDSA public key
 	KeyTypeWalnutDSA = 6
+	// Algorithm Key Pair (RFC 9964)
+	KeyTypeAKP = 7
 )
 
 // IANA-registered COSE key parameters for keys of type [KeyType::OKP].
@@ -201,4 +203,18 @@ const (
 	//
 	// Associated value of type array of array of uint
 	WalnutDSAKeyParameterMatrix2 = -6
+)
+
+// IANA-registered COSE key parameters for keys of type [KeyType::AKP] (RFC 9964).
+//
+// From IANA registry https://www.iana.org/assignments/cose/cose.xhtml#key-type-parameters.
+const (
+	// Public key
+	//
+	// Associated value of type bstr
+	AKPKeyParameterPub = -1
+	// Private key
+	//
+	// Associated value of type bstr
+	AKPKeyParameterPriv = -2
 )

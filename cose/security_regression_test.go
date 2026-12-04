@@ -163,3 +163,22 @@ func macTestKey(t *testing.T) key.MACer {
 	require.NoError(t, err)
 	return macer
 }
+
+func TestVerifyRejectsUnprotectedAlgMismatch(t *testing.T) {
+	signer, verifier := sign1TestKeys(t)
+	msg := &Sign1Message[[]byte]{
+		Protected:   Headers{},
+		Unprotected: Headers{iana.HeaderParameterAlg: iana.AlgorithmEdDSA},
+		Payload:     []byte("unprotected-alg"),
+	}
+	data, err := msg.SignAndEncode(signer, nil)
+	require.NoError(t, err)
+
+	var decoded Sign1Message[[]byte]
+	require.NoError(t, decoded.UnmarshalCBOR(data))
+	decoded.Unprotected[iana.HeaderParameterAlg] = iana.AlgorithmES256
+	assert.ErrorContains(t, decoded.Verify(verifier, nil), "verifier'alg mismatch")
+
+	decoded.Unprotected[iana.HeaderParameterAlg] = "not-an-int"
+	assert.ErrorContains(t, decoded.Verify(verifier, nil), "invalid alg header")
+}

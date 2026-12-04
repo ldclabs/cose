@@ -15,8 +15,21 @@ import (
 	"github.com/ldclabs/cose/key"
 )
 
-// GenerateKey generates a new Key for Ed25519.
+// GenerateKey generates a new Key for Ed25519 using iana.AlgorithmEdDSA (-8).
 func GenerateKey() (key.Key, error) {
+	return GenerateKeyWithAlg(iana.AlgorithmEdDSA)
+}
+
+// GenerateKeyWithAlg generates a new Key for Ed25519 with the specified algorithm
+// (iana.AlgorithmEdDSA or RFC 9864 iana.AlgorithmEd25519; 0 defaults to AlgorithmEdDSA).
+func GenerateKeyWithAlg(alg int) (key.Key, error) {
+	if alg == iana.AlgorithmReserved {
+		alg = iana.AlgorithmEdDSA
+	}
+	if alg != iana.AlgorithmEdDSA && alg != iana.AlgorithmEd25519 {
+		return nil, fmt.Errorf(`cose/key/ed25519: GenerateKeyWithAlg: algorithm mismatch %d`, alg)
+	}
+
 	pubKey, privKey, _ := goed25519.GenerateKey(rand.Reader) // err should never happen
 
 	// https://datatracker.ietf.org/doc/html/rfc9053#name-edwards-curve-digital-signa
@@ -24,7 +37,7 @@ func GenerateKey() (key.Key, error) {
 	return map[any]any{
 		iana.KeyParameterKty:    iana.KeyTypeOKP,
 		iana.KeyParameterKid:    key.SumKid(pubKey), // default kid, can be set to other value.
-		iana.KeyParameterAlg:    iana.AlgorithmEdDSA,
+		iana.KeyParameterAlg:    alg,
 		iana.OKPKeyParameterCrv: iana.EllipticCurveEd25519, // REQUIRED
 		iana.OKPKeyParameterD:   privKey.Seed(),            // REQUIRED
 	}, nil
@@ -122,7 +135,10 @@ func CheckKey(k key.Key) error {
 			// continue
 
 		case iana.KeyParameterAlg: // optional
-			if k.Alg() != iana.AlgorithmEdDSA {
+			switch k.Alg() {
+			case iana.AlgorithmEdDSA, iana.AlgorithmEd25519:
+				// continue
+			default:
 				return fmt.Errorf(`cose/key/ed25519: CheckKey: algorithm mismatch %d`, k.Alg())
 			}
 

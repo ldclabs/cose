@@ -562,3 +562,25 @@ func TestNewVerifier(t *testing.T) {
 	pubK.SetOps(iana.KeyOperationSign)
 	assert.ErrorContains(verifier2.Verify([]byte("hello"), sig), "invalid key_ops")
 }
+
+func TestRFC9864FullySpecifiedESP(t *testing.T) {
+	for _, alg := range []int{iana.AlgorithmESP256, iana.AlgorithmESP384, iana.AlgorithmESP512} {
+		priv, err := GenerateKey(alg)
+		require.NoError(t, err)
+		assert.Equal(t, key.Alg(alg), priv.Alg())
+		assert.NoError(t, CheckKey(priv))
+
+		pub, err := ToPublicKey(priv)
+		require.NoError(t, err)
+		assert.Equal(t, key.Alg(alg), pub.Alg())
+
+		signer, err := priv.Signer()
+		require.NoError(t, err)
+		verifier, err := pub.Verifier()
+		require.NoError(t, err)
+
+		sig, err := signer.Sign([]byte("rfc 9864 esp"))
+		require.NoError(t, err)
+		assert.NoError(t, verifier.Verify([]byte("rfc 9864 esp"), sig))
+	}
+}

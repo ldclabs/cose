@@ -25,4 +25,5 @@ import (
 	_ "github.com/ldclabs/cose/key/ed25519"
 	_ "github.com/ldclabs/cose/key/hkdf"
 	_ "github.com/ldclabs/cose/key/hmac"
+	_ "github.com/ldclabs/cose/key/mldsa"
 )

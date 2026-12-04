@@ -115,13 +115,15 @@ func (m *Sign1Message[T]) Verify(verifier key.Verifier, externalData []byte) err
 	if m.mm == nil || m.mm.Signature == nil {
 		return errors.New("cose/cose: Sign1Message.Verify: should call Sign1Message.UnmarshalCBOR")
 	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+		return err
+	}
 
-	if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(verifier.Key().Alg()) {
-			return fmt.Errorf("cose/cose: Sign1Message.Verify: verifier'alg mismatch, expected %d, got %d",
-				alg, verifier.Key().Alg())
-		}
+	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
+		return fmt.Errorf("cose/cose: Sign1Message.Verify: invalid alg header, %w", err)
+	} else if ok && alg != int(verifier.Key().Alg()) {
+		return fmt.Errorf("cose/cose: Sign1Message.Verify: verifier'alg mismatch, expected %d, got %d",
+			alg, verifier.Key().Alg())
 	}
 
 	m.toSign = m.mm.toSign(externalData)
@@ -129,6 +131,15 @@ func (m *Sign1Message[T]) Verify(verifier key.Verifier, externalData []byte) err
 		return err
 	}
 	return decodePayload(m.mm.Payload, &m.Payload)
+}
+
+// HashEnvelope extracts and validates RFC 9995 COSE Hash Envelope metadata
+// from the message headers.
+func (m *Sign1Message[T]) HashEnvelope() (*HashEnvelope, error) {
+	if m == nil {
+		return nil, errors.New("cose/cose: Sign1Message.HashEnvelope: nil Sign1Message")
+	}
+	return HashEnvelopeFromHeaders(m.Protected, m.Unprotected)
 }
 
 // sign1Message represents a COSE_Sign1 structure to encode and decode.

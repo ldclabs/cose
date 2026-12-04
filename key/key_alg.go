@@ -18,11 +18,15 @@ type Alg int
 // HashFunc returns the hash associated with the algorithm supported.
 func (a Alg) HashFunc() crypto.Hash {
 	switch a {
-	case iana.AlgorithmES256, iana.AlgorithmHMAC_256_64, iana.AlgorithmHMAC_256_256:
+	case iana.AlgorithmSHA_1:
+		return crypto.SHA1
+	case iana.AlgorithmES256, iana.AlgorithmESP256, iana.AlgorithmHMAC_256_64, iana.AlgorithmHMAC_256_256, iana.AlgorithmSHA_256:
 		return crypto.SHA256
-	case iana.AlgorithmES384, iana.AlgorithmHMAC_384_384:
+	case iana.AlgorithmSHA_512_256:
+		return crypto.SHA512_256
+	case iana.AlgorithmES384, iana.AlgorithmESP384, iana.AlgorithmHMAC_384_384, iana.AlgorithmSHA_384:
 		return crypto.SHA384
-	case iana.AlgorithmES512, iana.AlgorithmHMAC_512_512:
+	case iana.AlgorithmES512, iana.AlgorithmESP512, iana.AlgorithmHMAC_512_512, iana.AlgorithmSHA_512:
 		return crypto.SHA512
 	default:
 		return 0

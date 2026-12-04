@@ -133,6 +133,70 @@ func headerBytes(protected, unprotected Headers, label any) ([]byte, bool, error
 	return nil, false, nil
 }
 
+func headerAlg(protected, unprotected Headers) (int, bool, error) {
+	if protected.Has(iana.HeaderParameterAlg) {
+		v, err := protected.GetInt(iana.HeaderParameterAlg)
+		return v, true, err
+	}
+	if unprotected.Has(iana.HeaderParameterAlg) {
+		v, err := unprotected.GetInt(iana.HeaderParameterAlg)
+		return v, true, err
+	}
+	return 0, false, nil
+}
+
+// CheckCriticalHeaders verifies that every label listed in the protected "crit"
+// header parameter is either a core COSE header parameter understood by the
+// library or listed in understood.
+func CheckCriticalHeaders(protected Headers, understood ...any) error {
+	if !protected.Has(iana.HeaderParameterCrit) {
+		return nil
+	}
+	crit, ok := normalizeCrit(protected.Get(iana.HeaderParameterCrit))
+	if !ok {
+		return errors.New(`cose/cose: CheckCriticalHeaders: "crit" header parameter MUST be an array of int / tstr labels`)
+	}
+	if len(crit) == 0 {
+		return errors.New(`cose/cose: CheckCriticalHeaders: "crit" header parameter MUST have at least one value`)
+	}
+	allowed := make(map[any]struct{}, len(understood)+6)
+	for _, core := range []int{
+		iana.HeaderParameterAlg,
+		iana.HeaderParameterCrit,
+		iana.HeaderParameterContentType,
+		iana.HeaderParameterKid,
+		iana.HeaderParameterIV,
+		iana.HeaderParameterPartialIV,
+	} {
+		allowed[core] = struct{}{}
+	}
+	for _, raw := range understood {
+		if label, ok := normalizeLabel(raw); ok {
+			allowed[label] = struct{}{}
+		}
+	}
+	for _, label := range crit {
+		if !protected.Has(label) {
+			return fmt.Errorf("cose/cose: CheckCriticalHeaders: critical header parameter %v is not in the protected bucket", label)
+		}
+		if _, known := allowed[label]; !known {
+			return fmt.Errorf("cose/cose: CheckCriticalHeaders: unsupported critical header parameter %v", label)
+		}
+	}
+	return nil
+}
+
+func normalizeLabel(v any) (any, bool) {
+	if s, ok := v.(string); ok {
+		return s, true
+	}
+	n, err := key.ToInt(v)
+	if err != nil {
+		return nil, false
+	}
+	return n, true
+}
+
 // checkHeaders validates a layer's protected and unprotected header buckets
 // against the rules in RFC 9052 §3 and §3.1. It is called by the message,
 // signature and recipient decoders after both buckets have been parsed.

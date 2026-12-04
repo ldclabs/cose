@@ -140,7 +140,10 @@ func (k Key) Encryptor() (Encryptor, error) {
 func (k Key) tripleKey() tripleKey {
 	kty := k.Kty()
 	alg := k.Alg()
-	crv, _ := k.GetInt(iana.OKPKeyParameterCrv) // or iana.EC2KeyParameterCrv
+	var crv int
+	if kty == iana.KeyTypeOKP || kty == iana.KeyTypeEC2 {
+		crv, _ = k.GetInt(iana.OKPKeyParameterCrv) // or iana.EC2KeyParameterCrv
+	}
 	if alg == iana.AlgorithmReserved {
 		switch kty {
 		case iana.KeyTypeOKP:

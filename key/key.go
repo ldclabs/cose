@@ -43,16 +43,19 @@ func (k Key) SetKid(kid ByteStr) {
 }
 
 // Alg returns the key algorithm.
-// If It is elliptic-curves key and algorithm is not present,
+// If it is an OKP or EC2 key and algorithm is not present,
 // it will return the algorithm that matched the curve.
 //
 // Reference https://www.iana.org/assignments/cose/cose.xhtml#algorithms
 func (k Key) Alg() Alg {
 	v, err := k.GetInt(iana.KeyParameterAlg)
 	if err == nil && v == 0 {
-		// alg is optional, try lookup it by crv ( or iana.EC2KeyParameterCrv)
-		if c, err := k.GetInt(iana.OKPKeyParameterCrv); err == nil {
-			return CrvAlg(c)
+		// alg is optional for OKP and EC2 keys; look up by crv only for those key types.
+		switch k.Kty() {
+		case iana.KeyTypeOKP, iana.KeyTypeEC2:
+			if c, err := k.GetInt(iana.OKPKeyParameterCrv); err == nil {
+				return CrvAlg(c)
+			}
 		}
 	}
 	return Alg(v)
@@ -186,12 +189,26 @@ func (k Key) GetString(p any) (string, error) {
 
 // MarshalCBOR implements the CBOR Marshaler interface for Key.
 func (k Key) MarshalCBOR() ([]byte, error) {
+	if k.Kty() == iana.KeyTypeAKP {
+		if err := k.CheckAKP(); err != nil {
+			return nil, err
+		}
+	}
 	return CoseMap(k).MarshalCBOR()
 }
 
 // UnmarshalCBOR implements the CBOR Unmarshaler interface for Key.
 func (k *Key) UnmarshalCBOR(data []byte) error {
-	return (*CoseMap)(k).UnmarshalCBOR(data)
+	if err := (*CoseMap)(k).UnmarshalCBOR(data); err != nil {
+		return err
+	}
+	if k.Kty() == iana.KeyTypeAKP {
+		if err := k.CheckAKP(); err != nil {
+			*k = nil
+			return err
+		}
+	}
+	return nil
 }
 
 // MarshalText implements encoding/text interface for Key.

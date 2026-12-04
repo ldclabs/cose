@@ -19,8 +19,11 @@ type Recipient struct {
 	Unprotected Headers
 	Ciphertext  []byte
 
-	context    string // "Enc_Recipient", "Mac_Recipient", "Rec_Recipient"
-	recipients []*Recipient
+	context     string // "Enc_Recipient", "Mac_Recipient", "Rec_Recipient"
+	recipients  []*Recipient
+	protected   []byte
+	pendingHPKE *preparedHPKEHeaders
+	hpkeAborted bool
 }
 
 // AddRecipient add a Recipient to the COSE_Recipient object.
@@ -103,11 +106,31 @@ func (m *Recipient) Validate() error {
 	if m == nil {
 		return errors.New("cose/cose: Recipient.Validate: nil Recipient")
 	}
+	if m.pendingHPKE != nil || m.hpkeAborted {
+		return errors.New("cose/cose: Recipient.Validate: COSE-HPKE recipient has incomplete or aborted encryption")
+	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+		return err
+	}
+	if m.protected != nil {
+		if err := validateProtectedState(m.Protected, m.protected); err != nil {
+			return err
+		}
+	}
 
 	// §8.5: "The 'alg' header parameter MUST be present." The recipient
 	// algorithm may be carried in either the protected or unprotected bucket.
+	// Exception: draft-ietf-cose-hpke-27 §3.3.2 allows omitting alg for an
+	// out-of-band HPKE suite when an eligible non-empty ek byte string is
+	// carried in unprotected headers and there are no nested recipients.
 	hasAlg := m.Protected.Has(iana.HeaderParameterAlg) || m.Unprotected.Has(iana.HeaderParameterAlg)
 	if !hasAlg {
+		if m.hasEligibleOutOfBandHPKEEK() {
+			if err := validateHPKECommonHeaders(m.Protected, m.Unprotected); err != nil {
+				return err
+			}
+			return m.validateHPKEKeyEncryption()
+		}
 		return errors.New(`cose/cose: Recipient.Validate: missing "alg" header parameter`)
 	}
 
@@ -192,7 +215,7 @@ func (m *Recipient) UnmarshalCBOR(data []byte) error {
 			return err
 		}
 
-		if m.Protected, err = HeadersFromBytes(mm.Protected); err != nil {
+		if m.Protected, m.protected, err = protectedHeadersFromBytes(mm.Protected); err != nil {
 			return err
 		}
 
@@ -201,6 +224,9 @@ func (m *Recipient) UnmarshalCBOR(data []byte) error {
 			return err
 		}
 		m.Ciphertext = mm.Ciphertext
+		m.recipients = nil
+		m.pendingHPKE = nil
+		m.hpkeAborted = false
 
 	case 0x84:
 		mm := &recipientMessage{}
@@ -219,7 +245,7 @@ func (m *Recipient) UnmarshalCBOR(data []byte) error {
 			}
 		}
 
-		if m.Protected, err = HeadersFromBytes(mm.Protected); err != nil {
+		if m.Protected, m.protected, err = protectedHeadersFromBytes(mm.Protected); err != nil {
 			return err
 		}
 
@@ -229,6 +255,8 @@ func (m *Recipient) UnmarshalCBOR(data []byte) error {
 		}
 		m.Ciphertext = mm.Ciphertext
 		m.recipients = mm.Recipients
+		m.pendingHPKE = nil
+		m.hpkeAborted = false
 
 	default:
 		return errors.New("cose/cose: Recipient.UnmarshalCBOR: invalid data")
@@ -242,6 +270,350 @@ func (m *Recipient) UnmarshalCBOR(data []byte) error {
 func (m *Recipient) Bytesify() []byte {
 	b, _ := m.MarshalCBOR()
 	return b
+}
+
+// HPKERecipientStructure builds the COSE-HPKE Recipient_structure (draft-27
+// §3.3.2) for this recipient, preserving decoded protected-header wire bytes
+// verbatim when present.
+func (m *Recipient) HPKERecipientStructure(nextLayerAlg any, extraInfo []byte) (*HPKERecipientStructure, error) {
+	if m == nil {
+		return nil, errors.New("cose/cose: Recipient.HPKERecipientStructure: nil Recipient")
+	}
+	if _, err := normalizeNextLayerAlg(nextLayerAlg); err != nil {
+		return nil, err
+	}
+
+	var protectedRaw []byte
+	var err error
+	if m.protected != nil {
+		if err = validateProtectedState(m.Protected, m.protected); err != nil {
+			return nil, err
+		}
+		protectedRaw = append([]byte(nil), m.protected...)
+	} else {
+		protectedRaw, err = m.Protected.Bytes()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &HPKERecipientStructure{
+		Protected:    protectedRaw,
+		NextLayerAlg: nextLayerAlg,
+		ExtraInfo:    append([]byte(nil), extraInfo...),
+	}, nil
+}
+
+// PrepareHPKECEKEncryption prepares a Recipient for two-step / external
+// COSE-HPKE Key Encryption (draft-ietf-cose-hpke-27 §3.3), returning the
+// external AAD and encoded HPKERecipientStructure info.
+func (m *Recipient) PrepareHPKECEKEncryption(
+	labels HPKEHeaderLabels,
+	alg int,
+	hasAlg bool,
+	kid []byte,
+	pskID []byte,
+	nextLayerAlg any,
+	extraInfo []byte,
+	externalData []byte,
+) (HPKEContext, error) {
+	if m == nil {
+		return HPKEContext{}, errors.New("cose/cose: Recipient.PrepareHPKECEKEncryption: nil Recipient")
+	}
+	if len(m.recipients) > 0 {
+		return HPKEContext{}, errors.New("cose/cose: COSE-HPKE recipient must not contain nested recipients")
+	}
+	if _, err := normalizeNextLayerAlg(nextLayerAlg); err != nil {
+		return HPKEContext{}, err
+	}
+	normLabels, err := labels.normalized()
+	if err != nil {
+		return HPKEContext{}, err
+	}
+
+	protNil := m.Protected == nil
+	unprotNil := m.Unprotected == nil
+	if protNil {
+		m.Protected = Headers{}
+	}
+	if unprotNil {
+		m.Unprotected = Headers{}
+	}
+	restoreMaps := func() {
+		if protNil {
+			m.Protected = nil
+		}
+		if unprotNil {
+			m.Unprotected = nil
+		}
+	}
+
+	protectedRaw, err := prepareHPKEHeaders(m.Protected, m.Unprotected, normLabels, alg, hasAlg, kid, true, pskID)
+	if err != nil {
+		restoreMaps()
+		return HPKEContext{}, err
+	}
+
+	info, err := (HPKERecipientStructure{
+		NextLayerAlg: nextLayerAlg,
+		Protected:    protectedRaw,
+		ExtraInfo:    extraInfo,
+	}).MarshalCBOR()
+	if err != nil {
+		restoreMaps()
+		return HPKEContext{}, err
+	}
+
+	pending, err := newPreparedHPKEHeaders(normLabels, m.Unprotected, nil)
+	if err != nil {
+		restoreMaps()
+		return HPKEContext{}, err
+	}
+
+	delete(m.Unprotected, normLabels.EK)
+	m.protected = protectedRaw
+	m.Ciphertext = nil
+	m.pendingHPKE = pending
+	m.hpkeAborted = false
+
+	aad := []byte{}
+	if len(externalData) > 0 {
+		aad = append([]byte(nil), externalData...)
+	}
+	var pskCopy []byte
+	if pskID != nil {
+		pskCopy = append([]byte(nil), pskID...)
+	}
+	return HPKEContext{AAD: aad, Info: info, PSKID: pskCopy}, nil
+}
+
+// SetHPKEEncryptedCEK attaches an externally produced COSE-HPKE encapsulated
+// key (ek) and encrypted CEK ciphertext to this Recipient.
+func (m *Recipient) SetHPKEEncryptedCEK(labels HPKEHeaderLabels, enc, ciphertext []byte) error {
+	if m == nil {
+		return errors.New("cose/cose: Recipient.SetHPKEEncryptedCEK: nil Recipient")
+	}
+	if m.hpkeAborted {
+		return errors.New("cose/cose: Recipient.SetHPKEEncryptedCEK: aborted COSE-HPKE encryption; call PrepareHPKECEKEncryption first")
+	}
+	if len(m.recipients) > 0 {
+		return errors.New("cose/cose: COSE-HPKE recipient must not contain nested recipients")
+	}
+	normLabels, err := labels.normalized()
+	if err != nil {
+		return err
+	}
+	if err := (HPKESealed{Enc: enc, Ciphertext: ciphertext}).Validate(); err != nil {
+		return err
+	}
+
+	if m.pendingHPKE != nil {
+		if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+			return err
+		}
+		if err := validateHPKEHeaderPlacement(m.Protected, m.Unprotected, normLabels); err != nil {
+			return err
+		}
+		if err := validateProtectedState(m.Protected, m.protected); err != nil {
+			return err
+		}
+		if err := m.pendingHPKE.check(normLabels, m.Unprotected, nil, false); err != nil {
+			return err
+		}
+		m.Unprotected[normLabels.EK] = append([]byte(nil), enc...)
+		m.Ciphertext = append([]byte(nil), ciphertext...)
+		m.pendingHPKE = nil
+		return nil
+	}
+
+	if m.Protected == nil {
+		m.Protected = Headers{}
+	}
+	if m.Unprotected == nil {
+		m.Unprotected = Headers{}
+	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+		return err
+	}
+	if err := validateHPKEHeaderPlacement(m.Protected, m.Unprotected, normLabels); err != nil {
+		return err
+	}
+	if m.protected != nil {
+		if err := validateProtectedState(m.Protected, m.protected); err != nil {
+			return err
+		}
+	} else {
+		protectedRaw, err := m.Protected.Bytes()
+		if err != nil {
+			return err
+		}
+		m.protected = protectedRaw
+	}
+
+	m.Unprotected[normLabels.EK] = append([]byte(nil), enc...)
+	m.Ciphertext = append([]byte(nil), ciphertext...)
+	return nil
+}
+
+// EncryptCEKHPKE encrypts a Content Encryption Key (CEK) into this Recipient
+// using COSE-HPKE Key Encryption (draft-ietf-cose-hpke-27 §3.3).
+func (m *Recipient) EncryptCEKHPKE(sealer HPKESealer, cek []byte, nextLayerAlg any, extraInfo, externalData []byte) error {
+	if m == nil {
+		return errors.New("cose/cose: Recipient.EncryptCEKHPKE: nil Recipient")
+	}
+	if sealer == nil {
+		return errors.New("cose/cose: Recipient.EncryptCEKHPKE: nil HPKESealer")
+	}
+	if len(cek) == 0 {
+		return errors.New("cose/cose: Recipient.EncryptCEKHPKE: cek must not be empty")
+	}
+
+	labels := sealer.HeaderLabels()
+	alg, hasAlg := sealer.Alg()
+	ctx, err := m.PrepareHPKECEKEncryption(labels, alg, hasAlg, sealer.Kid(), sealer.PSKID(), nextLayerAlg, extraInfo, externalData)
+	if err != nil {
+		return err
+	}
+
+	sealed, err := sealer.Seal(cek, ctx.AAD, ctx.Info)
+	if err != nil {
+		m.pendingHPKE = nil
+		m.hpkeAborted = true
+		m.Ciphertext = nil
+		return err
+	}
+	if err := sealed.Validate(); err != nil {
+		m.pendingHPKE = nil
+		m.hpkeAborted = true
+		m.Ciphertext = nil
+		return err
+	}
+
+	normLabels, _ := labels.normalized()
+	m.Unprotected[normLabels.EK] = append([]byte(nil), sealed.Enc...)
+	m.Ciphertext = append([]byte(nil), sealed.Ciphertext...)
+	m.pendingHPKE = nil
+	m.hpkeAborted = false
+	return nil
+}
+
+// PrepareHPKECEKDecryption validates a COSE-HPKE Recipient and returns the
+// AAD, Recipient_structure info, encapsulated key, and optional PSK identifier
+// for external CEK decryption.
+func (m *Recipient) PrepareHPKECEKDecryption(
+	labels HPKEHeaderLabels,
+	alg int,
+	hasAlg bool,
+	pskID []byte,
+	nextLayerAlg any,
+	extraInfo []byte,
+	externalData []byte,
+	understoodCrit ...any,
+) (HPKEDecryptContext, error) {
+	if m == nil {
+		return HPKEDecryptContext{}, errors.New("cose/cose: Recipient.PrepareHPKECEKDecryption: nil Recipient")
+	}
+	if m.pendingHPKE != nil || m.hpkeAborted {
+		return HPKEDecryptContext{}, errors.New("cose/cose: Recipient.PrepareHPKECEKDecryption: COSE-HPKE recipient has incomplete or aborted encryption")
+	}
+	if err := m.validateHPKEKeyEncryption(); err != nil {
+		return HPKEDecryptContext{}, err
+	}
+	if m.protected != nil {
+		if err := validateProtectedState(m.Protected, m.protected); err != nil {
+			return HPKEDecryptContext{}, err
+		}
+	}
+
+	enc, extractedPSKID, err := extractHPKEDecryptionHeaders(
+		m.Protected,
+		m.Unprotected,
+		labels,
+		alg,
+		hasAlg,
+		pskID,
+		understoodCrit,
+	)
+	if err != nil {
+		return HPKEDecryptContext{}, err
+	}
+
+	recStruct, err := m.HPKERecipientStructure(nextLayerAlg, extraInfo)
+	if err != nil {
+		return HPKEDecryptContext{}, err
+	}
+	info, err := recStruct.MarshalCBOR()
+	if err != nil {
+		return HPKEDecryptContext{}, err
+	}
+
+	aad := []byte{}
+	if len(externalData) > 0 {
+		aad = append([]byte(nil), externalData...)
+	}
+	return HPKEDecryptContext{
+		AAD:   aad,
+		Info:  info,
+		Enc:   enc,
+		PSKID: extractedPSKID,
+	}, nil
+}
+
+// DecryptCEKHPKE decrypts the encrypted Content Encryption Key (CEK) stored in
+// this Recipient using an HPKEOpener.
+func (m *Recipient) DecryptCEKHPKE(opener HPKEOpener, nextLayerAlg any, extraInfo, externalData []byte) ([]byte, error) {
+	if m == nil {
+		return nil, errors.New("cose/cose: Recipient.DecryptCEKHPKE: nil Recipient")
+	}
+	if opener == nil {
+		return nil, errors.New("cose/cose: Recipient.DecryptCEKHPKE: nil HPKEOpener")
+	}
+
+	alg, hasAlg := opener.Alg()
+	ctx, err := m.PrepareHPKECEKDecryption(
+		opener.HeaderLabels(),
+		alg,
+		hasAlg,
+		opener.PSKID(),
+		nextLayerAlg,
+		extraInfo,
+		externalData,
+		opener.UnderstoodCriticalHeaders()...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkHPKEKid(m.Protected, m.Unprotected, opener.Kid()); err != nil {
+		return nil, err
+	}
+
+	cek, err := opener.Open(ctx.Enc, m.Ciphertext, ctx.AAD, ctx.Info)
+	if err != nil {
+		return nil, fmt.Errorf("cose/cose: Recipient.DecryptCEKHPKE: %w", err)
+	}
+	return cek, nil
+}
+
+func (m *Recipient) validateHPKEKeyEncryption() error {
+	if len(m.Ciphertext) == 0 {
+		return errors.New("cose/cose: COSE-HPKE recipient requires non-empty encrypted CEK ciphertext")
+	}
+	if len(m.recipients) > 0 {
+		return errors.New("cose/cose: COSE-HPKE recipient must not contain nested recipients")
+	}
+	return nil
+}
+
+func (m *Recipient) hasEligibleOutOfBandHPKEEK() bool {
+	for label := range m.Unprotected {
+		if !CanBeHPKELabel(label) {
+			continue
+		}
+		if b, err := m.Unprotected.GetBytes(label); err == nil && len(b) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // recipientMessage represents a COSE_recipient structure to encode and decode.

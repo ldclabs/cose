@@ -180,12 +180,11 @@ func (m *EncryptMessage[T]) Decrypt(encryptor key.Encryptor, externalData []byte
 		return errors.New("cose/cose: EncryptMessage.Decrypt: should call EncryptMessage.UnmarshalCBOR")
 	}
 
-	if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(encryptor.Key().Alg()) {
-			return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: encryptor'alg mismatch, expected %d, got %d",
-				alg, encryptor.Key().Alg())
-		}
+	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
+		return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: invalid alg header, %w", err)
+	} else if ok && alg != int(encryptor.Key().Alg()) {
+		return fmt.Errorf("cose/cose: EncryptMessage.Decrypt: encryptor'alg mismatch, expected %d, got %d",
+			alg, encryptor.Key().Alg())
 	}
 
 	var err error
@@ -197,6 +196,9 @@ func (m *EncryptMessage[T]) Decrypt(encryptor key.Encryptor, externalData []byte
 	}
 	partialIV, hasPartialIV, err := headerBytes(m.Protected, m.Unprotected, iana.HeaderParameterPartialIV)
 	if err != nil {
+		return err
+	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
 		return err
 	}
 	if hasIV && hasPartialIV {

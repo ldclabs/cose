@@ -10,6 +10,8 @@ import (
 
 func init() {
 	key.RegisterSigner(iana.KeyTypeOKP, iana.AlgorithmEdDSA, iana.EllipticCurveEd25519, NewSigner)
+	key.RegisterSigner(iana.KeyTypeOKP, iana.AlgorithmEd25519, iana.EllipticCurveEd25519, NewSigner)
 
 	key.RegisterVerifier(iana.KeyTypeOKP, iana.AlgorithmEdDSA, iana.EllipticCurveEd25519, NewVerifier)
+	key.RegisterVerifier(iana.KeyTypeOKP, iana.AlgorithmEd25519, iana.EllipticCurveEd25519, NewVerifier)
 }

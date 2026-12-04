@@ -358,3 +358,26 @@ func TestNewVerifier(t *testing.T) {
 	pubK.SetOps(iana.KeyOperationSign)
 	assert.ErrorContains(verifier2.Verify([]byte("hello"), sig), "invalid key_ops")
 }
+
+func TestRFC9864FullySpecifiedEd25519(t *testing.T) {
+	priv, err := GenerateKeyWithAlg(iana.AlgorithmEd25519)
+	require.NoError(t, err)
+	assert.Equal(t, key.Alg(iana.AlgorithmEd25519), priv.Alg())
+	assert.NoError(t, CheckKey(priv))
+
+	pub, err := ToPublicKey(priv)
+	require.NoError(t, err)
+	assert.Equal(t, key.Alg(iana.AlgorithmEd25519), pub.Alg())
+
+	signer, err := priv.Signer()
+	require.NoError(t, err)
+	verifier, err := pub.Verifier()
+	require.NoError(t, err)
+
+	sig, err := signer.Sign([]byte("rfc 9864 ed25519"))
+	require.NoError(t, err)
+	assert.NoError(t, verifier.Verify([]byte("rfc 9864 ed25519"), sig))
+
+	_, err = GenerateKeyWithAlg(iana.AlgorithmES256)
+	assert.ErrorContains(t, err, "algorithm mismatch")
+}

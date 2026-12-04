@@ -99,7 +99,7 @@ func keyToPublic(pk key.Key) (*goecdh.PublicKey, error) {
 
 	ecdsaCurve, _ := getECDSACurve(curve)
 	if ecdsaCurve == nil {
-		return nil, fmt.Errorf("cose/key/ecdh: keyToPublic: invalid parameter crv %q", crv)
+		return nil, fmt.Errorf("cose/key/ecdh: keyToPublic: invalid parameter crv %d", crv)
 	}
 
 	ix := new(big.Int).SetBytes(x)

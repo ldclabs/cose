@@ -29,6 +29,8 @@ type Encrypt0Message[T any] struct {
 	toEnc       []byte
 	detached    bool
 	generatedIV []byte
+	pendingHPKE *preparedHPKEHeaders
+	hpkeAborted bool
 }
 
 // DecryptEncrypt0Message decrypts and decodes a COSE_Encrypt0 object with a Encryptor and returns a *Encrypt0Message.
@@ -146,6 +148,8 @@ func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byt
 	if err != nil {
 		return err
 	}
+	m.pendingHPKE = nil
+	m.hpkeAborted = false
 	m.mm = mm
 	return nil
 }
@@ -154,16 +158,15 @@ func (m *Encrypt0Message[T]) Encrypt(encryptor key.Encryptor, externalData []byt
 // It should call `Encrypt0Message.UnmarshalCBOR` before calling this method.
 // `externalData` should be the same as the one used when encrypting.
 func (m *Encrypt0Message[T]) Decrypt(encryptor key.Encryptor, externalData []byte) error {
-	if m.mm == nil || m.mm.Ciphertext == nil {
+	if m.mm == nil || m.mm.Ciphertext == nil || m.pendingHPKE != nil || m.hpkeAborted {
 		return errors.New("cose/cose: Encrypt0Message.Decrypt: should call Encrypt0Message.UnmarshalCBOR")
 	}
 
-	if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(encryptor.Key().Alg()) {
-			return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: encryptor'alg mismatch, expected %d, got %d",
-				alg, encryptor.Key().Alg())
-		}
+	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
+		return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: invalid alg header, %w", err)
+	} else if ok && alg != int(encryptor.Key().Alg()) {
+		return fmt.Errorf("cose/cose: Encrypt0Message.Decrypt: encryptor'alg mismatch, expected %d, got %d",
+			alg, encryptor.Key().Alg())
 	}
 
 	var err error
@@ -175,6 +178,9 @@ func (m *Encrypt0Message[T]) Decrypt(encryptor key.Encryptor, externalData []byt
 	}
 	partialIV, hasPartialIV, err := headerBytes(m.Protected, m.Unprotected, iana.HeaderParameterPartialIV)
 	if err != nil {
+		return err
+	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
 		return err
 	}
 	if hasIV && hasPartialIV {
@@ -293,6 +299,10 @@ func (m *Encrypt0Message[T]) UnmarshalCBOR(data []byte) error {
 		return err
 	}
 
+	m.pendingHPKE = nil
+	m.hpkeAborted = false
+	m.detached = false
+	m.generatedIV = nil
 	m.mm = mm
 	return nil
 }

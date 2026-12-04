@@ -41,19 +41,24 @@ Prefer the per-package `GenerateKey` constructors over hand-built key maps. They
 set the correct `kty`, `crv`, `alg`, and key-bytes for you, so an agent never has
 to guess IANA label combinations:
 
-| Use case          | Constructor                                  | Algorithm argument (from `iana`)                          |
-| ----------------- | -------------------------------------------- | --------------------------------------------------------- |
-| EdDSA signing     | `ed25519.GenerateKey()`                      | none                                                      |
-| ECDSA signing     | `ecdsa.GenerateKey(alg)`                     | `AlgorithmES256`, `AlgorithmES384`, `AlgorithmES512`      |
-| ECDH agreement    | `ecdh.GenerateKey(crv)`                      | `EllipticCurveP_256/P_384/P_521`, `EllipticCurveX25519`   |
-| AES-GCM encrypt   | `aesgcm.GenerateKey(alg)`                    | `AlgorithmA128GCM`, `AlgorithmA192GCM`, `AlgorithmA256GCM`|
-| AES-CCM encrypt   | `aesccm.GenerateKey(alg)`                    | `AlgorithmAES_CCM_*`                                      |
-| ChaCha20/Poly1305 | `chacha20poly1305.GenerateKey()`            | none                                                      |
-| HMAC              | `hmac.GenerateKey(alg)`                      | `AlgorithmHMAC_256_64/256_256/384_384/512_512`           |
-| AES-CBC-MAC       | `aesmac.GenerateKey(alg)`                    | `AlgorithmAES_MAC_*`                                      |
+| Use case          | Constructor                                  | Algorithm argument (from `iana`)                                             |
+| ----------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
+| EdDSA / Ed25519   | `ed25519.GenerateKey()` / `GenerateKeyWithAlg(alg)` | none (`AlgorithmEdDSA`), or `AlgorithmEd25519` (RFC 9864)             |
+| ECDSA signing     | `ecdsa.GenerateKey(alg)`                     | `AlgorithmES256/384/512`, `AlgorithmESP256/384/512` (RFC 9864)               |
+| ML-DSA signing    | `mldsa.GenerateKey(alg)`                     | `AlgorithmML_DSA_44`, `AlgorithmML_DSA_65`, `AlgorithmML_DSA_87` (RFC 9964)  |
+| ECDH agreement    | `ecdh.GenerateKey(crv)`                      | `EllipticCurveP_256/P_384/P_521`, `EllipticCurveX25519`                      |
+| AES-GCM encrypt   | `aesgcm.GenerateKey(alg)`                    | `AlgorithmA128GCM`, `AlgorithmA192GCM`, `AlgorithmA256GCM`                   |
+| AES-CCM encrypt   | `aesccm.GenerateKey(alg)`                    | `AlgorithmAES_CCM_*`                                                         |
+| ChaCha20/Poly1305 | `chacha20poly1305.GenerateKey()`            | none                                                                         |
+| HMAC              | `hmac.GenerateKey(alg)`                      | `AlgorithmHMAC_256_64/256_256/384_384/512_512`                               |
+| AES-CBC-MAC       | `aesmac.GenerateKey(alg)`                    | `AlgorithmAES_MAC_*`                                                         |
 
-- For signing, derive the public key with `ed25519.ToPublicKey` / `ecdsa.ToPublicKey`
+- For signing, derive the public key with `ed25519.ToPublicKey` / `ecdsa.ToPublicKey` / `mldsa.ToPublicKey`
   before verifying; symmetric algorithms reuse the same key for both sides.
+- For ML-DSA, `priv.Signer()` / `mldsa.NewSigner` default to FIPS 204 hedged signing;
+  use `mldsa.NewDeterministicSigner` or `mldsa.NewSignerWithMode` for deterministic signatures.
+- For post-quantum details (AKP keys, RFC 9679 thumbprints, RFC 9995 Hash Envelope,
+  and COSE-HPKE draft-27), consult [docs/post-quantum.md](docs/post-quantum.md).
 - If a key must be built from existing raw bytes (a `key.Key` literal), validate
   it with the matching package's `CheckKey` before use instead of trusting the
   map shape.
@@ -102,6 +107,7 @@ separate decode, validation, or detached-content step.
 Runnable recipes live in `examples/`:
 
 - `go run ./examples/sign1-cwt`
+- `go run ./examples/sign1-mldsa`
 - `go run ./examples/encrypt0-cwt`
 - `go run ./examples/detached-sign1`
 

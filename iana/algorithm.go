@@ -8,11 +8,38 @@ package iana
 
 // IANA-registered COSE algorithms.
 //
-// From IANA registry https://www.iana.org/assignments/cose/cose.xhtml#algorithms
-// as of 2022-12-19.
+// From IANA registry https://www.iana.org/assignments/cose/cose.xhtml#algorithms.
 const (
 	// RSASSA-PKCS1-v1_5 using SHA-1
 	AlgorithmRS1 = -65535
+	// AES-CTR mode with a 128-bit key (RFC 9459)
+	AlgorithmA128CTR = -65534
+	// AES-CTR mode with a 192-bit key (RFC 9459)
+	AlgorithmA192CTR = -65533
+	// AES-CTR mode with a 256-bit key (RFC 9459)
+	AlgorithmA256CTR = -65532
+	// AES-CBC mode with a 128-bit key (RFC 9459)
+	AlgorithmA128CBC = -65531
+	// AES-CBC mode with a 192-bit key (RFC 9459)
+	AlgorithmA192CBC = -65530
+	// AES-CBC mode with a 256-bit key (RFC 9459)
+	AlgorithmA256CBC = -65529
+	// ECDSA using BrainpoolP512r1 curve and SHA-512 (RFC 9810)
+	AlgorithmESB512 = -268
+	// ECDSA using BrainpoolP384r1 curve and SHA-384 (RFC 9810)
+	AlgorithmESB384 = -267
+	// ECDSA using BrainpoolP320r1 curve and SHA-384 (RFC 9810)
+	AlgorithmESB320 = -266
+	// ECDSA using BrainpoolP256r1 curve and SHA-256 (RFC 9810)
+	AlgorithmESB256 = -265
+	// KangarooTwelve256 XOF (RFC 9861)
+	AlgorithmKT256 = -264
+	// KangarooTwelve128 XOF (RFC 9861)
+	AlgorithmKT128 = -263
+	// TurboSHAKE256 hash (RFC 9861)
+	AlgorithmTurboSHAKE256 = -262
+	// TurboSHAKE128 hash (RFC 9861)
+	AlgorithmTurboSHAKE128 = -261
 	// WalnutDSA signature
 	AlgorithmWalnutDSA = -260
 	// RSASSA-PKCS1-v1_5 using SHA-512
@@ -21,6 +48,18 @@ const (
 	AlgorithmRS384 = -258
 	// RSASSA-PKCS1-v1_5 using SHA-256
 	AlgorithmRS256 = -257
+	// Fully specified Ed448 signature (RFC 9864)
+	AlgorithmEd448 = -53
+	// Fully specified ECDSA P-521 with SHA-512 (RFC 9864)
+	AlgorithmESP512 = -52
+	// Fully specified ECDSA P-384 with SHA-384 (RFC 9864)
+	AlgorithmESP384 = -51
+	// ML-DSA-87 signature (RFC 9964)
+	AlgorithmML_DSA_87 = -50
+	// ML-DSA-65 signature (RFC 9964)
+	AlgorithmML_DSA_65 = -49
+	// ML-DSA-44 signature (RFC 9964)
+	AlgorithmML_DSA_44 = -48
 	// ECDSA using secp256k1 curve and SHA-256
 	AlgorithmES256K = -47
 	// HSS/LMS hash-based digital signature
@@ -67,6 +106,8 @@ const (
 	AlgorithmECDH_ES_HKDF_512 = -26
 	// ECDH ES w/ HKDF - generate key directly
 	AlgorithmECDH_ES_HKDF_256 = -25
+	// Fully specified Ed25519 signature (RFC 9864)
+	AlgorithmEd25519 = -19
 	// SHAKE-128 256-bit Hash Value
 	AlgorithmSHAKE128 = -18
 	// SHA-2 512-bit Hash truncated to 256-bits
@@ -85,6 +126,8 @@ const (
 	AlgorithmDirect_HKDF_SHA_512 = -11
 	// Shared secret w/ HKDF and SHA-256
 	AlgorithmDirect_HKDF_SHA_256 = -10
+	// Fully specified ECDSA P-256 with SHA-256 (RFC 9864)
+	AlgorithmESP256 = -9
 	// EdDSA
 	AlgorithmEdDSA = -8
 	// ECDSA w/ SHA-256

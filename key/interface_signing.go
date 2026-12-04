@@ -27,7 +27,7 @@ type Verifier interface {
 
 	// Key returns the public key in the Verifier.
 	// The key returned by this method should not include private key bytes.
-	// If the key's "key_ops" field is present, it MUST include "verify":12.
+	// If the key's "key_ops" field is present, it MUST include "verify":2.
 	Key() Key
 }
 

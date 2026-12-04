@@ -117,13 +117,15 @@ func (m *Mac0Message[T]) Verify(macer key.MACer, externalData []byte) error {
 	if m.mm == nil || m.mm.Tag == nil {
 		return errors.New("cose/cose: Mac0Message.Verify: should call Mac0Message.UnmarshalCBOR")
 	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+		return err
+	}
 
-	if m.Protected.Has(iana.HeaderParameterAlg) {
-		alg, _ := m.Protected.GetInt(iana.HeaderParameterAlg)
-		if alg != int(macer.Key().Alg()) {
-			return fmt.Errorf("cose/cose: Mac0Message.Verify: macer'alg mismatch, expected %d, got %d",
-				alg, macer.Key().Alg())
-		}
+	if alg, ok, err := headerAlg(m.Protected, m.Unprotected); err != nil {
+		return fmt.Errorf("cose/cose: Mac0Message.Verify: invalid alg header, %w", err)
+	} else if ok && alg != int(macer.Key().Alg()) {
+		return fmt.Errorf("cose/cose: Mac0Message.Verify: macer'alg mismatch, expected %d, got %d",
+			alg, macer.Key().Alg())
 	}
 
 	m.toMac = m.mm.toMac(externalData)
@@ -131,6 +133,15 @@ func (m *Mac0Message[T]) Verify(macer key.MACer, externalData []byte) error {
 		return err
 	}
 	return decodePayload(m.mm.Payload, &m.Payload)
+}
+
+// HashEnvelope extracts and validates RFC 9995 COSE Hash Envelope metadata
+// from the message headers.
+func (m *Mac0Message[T]) HashEnvelope() (*HashEnvelope, error) {
+	if m == nil {
+		return nil, errors.New("cose/cose: Mac0Message.HashEnvelope: nil Mac0Message")
+	}
+	return HashEnvelopeFromHeaders(m.Protected, m.Unprotected)
 }
 
 // mac0Message represents a COSE_Mac0 structure to encode and decode.

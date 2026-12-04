@@ -142,20 +142,25 @@ func (m *SignMessage[T]) Verify(verifiers key.Verifiers, externalData []byte) er
 	if len(m.mm.Signatures) == 0 {
 		return errors.New("cose/cose: SignMessage.Verify: no signatures")
 	}
+	if err := checkHeaders(m.Protected, m.Unprotected); err != nil {
+		return err
+	}
 
 	var err error
 	for _, sig := range m.mm.Signatures {
+		if err = checkHeaders(sig.Protected, sig.Unprotected); err != nil {
+			return err
+		}
 		kid := sig.Kid()
 		verifier := verifiers.Lookup(kid)
 		if verifier == nil {
 			return fmt.Errorf("cose/cose: SignMessage.Verify: no verifier for kid h'%s'", kid.String())
 		}
-		if sig.Protected.Has(iana.HeaderParameterAlg) {
-			alg, _ := sig.Protected.GetInt(iana.HeaderParameterAlg)
-			if alg != int(verifier.Key().Alg()) {
-				return fmt.Errorf("cose/cose: SignMessage.Verify: verifier'alg mismatch, expected %d, got %d",
-					alg, verifier.Key().Alg())
-			}
+		if alg, ok, err := headerAlg(sig.Protected, sig.Unprotected); err != nil {
+			return fmt.Errorf("cose/cose: SignMessage.Verify: invalid alg header, %w", err)
+		} else if ok && alg != int(verifier.Key().Alg()) {
+			return fmt.Errorf("cose/cose: SignMessage.Verify: verifier'alg mismatch, expected %d, got %d",
+				alg, verifier.Key().Alg())
 		}
 
 		protected := sig.protected
@@ -169,6 +174,15 @@ func (m *SignMessage[T]) Verify(verifiers key.Verifiers, externalData []byte) er
 	}
 
 	return decodePayload(m.mm.Payload, &m.Payload)
+}
+
+// HashEnvelope extracts and validates RFC 9995 COSE Hash Envelope metadata
+// from the message headers.
+func (m *SignMessage[T]) HashEnvelope() (*HashEnvelope, error) {
+	if m == nil {
+		return nil, errors.New("cose/cose: SignMessage.HashEnvelope: nil SignMessage")
+	}
+	return HashEnvelopeFromHeaders(m.Protected, m.Unprotected)
 }
 
 // signMessage represents a COSE_Sign structure to encode and decode.
